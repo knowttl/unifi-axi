@@ -24,6 +24,7 @@ for (const version of ['10.6.109', '11.0.97']) {
 
   test(`DCCP is observed in every firewall operation position on ${version}`, () => {
     const coverage = new VariantCoverage('synthetic-test-key', root);
+    const previews = new Map();
     const info: Exchange = { method: 'GET', path: '/proxy/network/integration/v1/info', request: '',
       response: JSON.stringify({ applicationVersion: version }), status: 200 };
     const body = { ...firewallBody(version), ipProtocolScope: scope };
@@ -31,17 +32,17 @@ for (const version of ['10.6.109', '11.0.97']) {
     const record = firewallRecord(version, body);
     coverage.observe(['firewall', 'policy', 'list'], { firewallPolicies: [record], offset: 0, count: 1, totalCount: 1, complete: true },
       [info, { method: 'GET', path: `${base}?offset=0&limit=25`, request: '',
-        response: JSON.stringify({ data: [record], offset: 0, limit: 25, count: 1, totalCount: 1 }), status: 200 }]);
+        response: JSON.stringify({ data: [record], offset: 0, limit: 25, count: 1, totalCount: 1 }), status: 200 }], previews);
     coverage.observe(['firewall', 'policy', 'show'], { firewallPolicy: record },
-      [info, { method: 'GET', path: `${base}/${id}`, request: '', response: JSON.stringify(record), status: 200 }]);
-    coverage.observe(['firewall', 'policy', 'create'], { preview: { body: emitted } }, [info]);
+      [info, { method: 'GET', path: `${base}/${id}`, request: '', response: JSON.stringify(record), status: 200 }], previews);
+    coverage.observe(['firewall', 'policy', 'create'], { preview: { body: emitted } }, [info], previews);
     coverage.observe(['firewall', 'policy', 'create', '--execute'], { write: { operation: 'OP-031', outcome: 'verified', target: id } },
-      [info, { method: 'POST', path: base, request: JSON.stringify(emitted), response: JSON.stringify(record), status: 201 }]);
-    coverage.observe(['firewall', 'policy', 'update'], { preview: { body: emitted } }, [info]);
+      [info, { method: 'POST', path: base, request: JSON.stringify(emitted), response: JSON.stringify(record), status: 201 }], previews);
+    coverage.observe(['firewall', 'policy', 'update'], { preview: { body: emitted } }, [info], previews);
     coverage.observe(['firewall', 'policy', 'update', '--execute'], { write: { operation: 'OP-037', outcome: 'verified', target: id } },
-      [info, { method: 'PUT', path: `${base}/${id}`, request: JSON.stringify(emitted), response: JSON.stringify(record), status: 200 }]);
+      [info, { method: 'PUT', path: `${base}/${id}`, request: JSON.stringify(emitted), response: JSON.stringify(record), status: 200 }], previews);
     coverage.observe(['firewall', 'policy', 'patch', '--execute'], { write: { operation: 'OP-036', outcome: 'verified', target: id } },
-      [info, { method: 'PATCH', path: `${base}/${id}`, request: JSON.stringify({ loggingEnabled: true }), response: JSON.stringify(record), status: 200 }]);
+      [info, { method: 'PATCH', path: `${base}/${id}`, request: JSON.stringify({ loggingEnabled: true }), response: JSON.stringify(record), status: 200 }], previews);
     assert.equal(coverage.rows().filter(row => row.case === 'VAR-054' && row.version === version && row.status === 'passed').length, 7);
   });
 
@@ -56,31 +57,75 @@ for (const [name, wireScope, publishedScope] of [
 ] as const) {
   test(`${name} cannot satisfy VAR-054`, () => {
     const coverage = new VariantCoverage('synthetic-test-key', root);
+    const previews = new Map();
     const wire = firewallRecord('10.6.109', { ...firewallBody('10.6.109'), ipProtocolScope: wireScope });
     const published = { ...wire, ipProtocolScope: publishedScope };
     coverage.observe(['firewall', 'policy', 'show'], { firewallPolicy: published }, [
       { method: 'GET', path: '/proxy/network/integration/v1/info', request: '', response: '{"applicationVersion":"10.6.109"}', status: 200 },
       { method: 'GET', path: `${base}/${id}`, request: '', response: JSON.stringify(wire), status: 200 },
-    ]);
+    ], previews);
     assert.equal(coverage.rows().find(row => row.case === 'VAR-054' && row.version === '10.6.109' && row.operation === 'OP-035')?.status, 'pending-obligation');
   });
 }
 
 test('operation success requires a matching executed write exchange', () => {
   const coverage = new VariantCoverage('synthetic-test-key', root);
+  const previews = new Map();
   const info: Exchange = { method: 'GET', path: '/proxy/network/integration/v1/info', request: '',
     response: '{"applicationVersion":"10.6.109"}', status: 200 };
   const body = firewallBody('10.6.109');
-  coverage.observe(['firewall', 'policy', 'create'], { preview: { body } }, [info]);
+  coverage.observe(['firewall', 'policy', 'create'], { preview: { body } }, [info], previews);
   assert.equal(coverage.operationRows('10.6.109').find(row => row.operation === 'OP-031')?.status, 'not-observed');
   const executed = { write: { operation: 'OP-031', outcome: 'verified', target: id } };
-  coverage.observe(['firewall', 'policy', 'create', '--execute'], executed, [info]);
+  coverage.observe(['firewall', 'policy', 'create', '--execute'], executed, [info], previews);
   assert.equal(coverage.operationRows('10.6.109').find(row => row.operation === 'OP-031')?.status, 'not-observed');
   coverage.observe(['firewall', 'policy', 'create', '--execute'], executed,
     [info, { method: 'POST', path: base, request: JSON.stringify(body),
-      response: JSON.stringify(firewallRecord('10.6.109', body)), status: 201 }]);
+      response: JSON.stringify(firewallRecord('10.6.109', body)), status: 201 }], previews);
   assert.equal(coverage.operationRows('10.6.109').find(row => row.operation === 'OP-031')?.status, 'passed');
 });
+
+test('a prior single page cannot mask an incorrect multi-page completion flag', () => {
+  const version = '10.6.109';
+  const coverage = new VariantCoverage('synthetic-test-key', root);
+  const args = ['firewall', 'policy', 'list'];
+  const records = [firewallRecord(version), { ...firewallRecord(version), id: '8c850c83-1111-4111-8111-000000000002' }];
+  const info: Exchange = { method: 'GET', path: '/proxy/network/integration/v1/info', request: '',
+    response: JSON.stringify({ applicationVersion: version }), status: 200 };
+  const page = (offset: number, totalCount: number): Exchange => ({ method: 'GET', path: `${base}?offset=${offset}&limit=1`,
+    request: '', response: JSON.stringify({ offset, limit: 1, count: 1, totalCount, data: [records[offset]] }), status: 200 });
+  coverage.observe(args, { firewallPolicies: [records[0]], offset: 0, count: 1, totalCount: 1, complete: true },
+    [info, page(0, 1)], new Map());
+  const exchanges = [info, page(0, 2), page(1, 2)];
+  const result = { firewallPolicies: records, offset: 0, count: 2, totalCount: 2, complete: true };
+  coverage.observe(args, result, exchanges, new Map());
+  assert.throws(() => coverage.observe(args, { ...result, complete: false }, exchanges, new Map()), { code: 'ERR_ASSERTION' });
+});
+
+for (const [operation, command, path, key, record] of [
+  ['OP-044', 'hotspot voucher list', 'hotspot/vouchers', 'vouchers', { id, code: '4861409510', name: 'Synthetic voucher' }],
+  ['OP-069', 'wifi broadcast list', 'wifi/broadcasts', 'wifiBroadcasts', { id, name: 'Synthetic Wi-Fi' }],
+] as const) {
+  test(`${command} omits public records only for a matching secret-output receipt`, () => {
+    const coverage = new VariantCoverage('synthetic-test-key', root);
+    const page = { offset: 0, limit: 25, count: 1, totalCount: 1, data: [record] };
+    const destination = '/synthetic/secrets.json';
+    const metadata = { ids: [id], offset: 0, count: 1, totalCount: 1, complete: true };
+    const receipt = { operation, path: destination, delivered: true };
+    const exchanges: Exchange[] = [
+      { method: 'GET', path: '/proxy/network/integration/v1/info', request: '', response: '{"applicationVersion":"10.6.109"}', status: 200 },
+      { method: 'GET', path: `/proxy/network/integration/v1/sites/${site}/${path}?offset=0&limit=25`,
+        request: '', response: JSON.stringify(page), status: 200 },
+    ];
+    const args = command.split(' ');
+    coverage.observe([...args, '--secret-output', destination], { ...metadata, receipt }, exchanges, new Map());
+    assert.deepEqual(coverage.rows().filter(row => row.operation === operation && row.version === '10.6.109' && row.status === 'passed'), []);
+    assert.throws(() => coverage.observe(args, { ...metadata, [key]: {} }, exchanges, new Map()), /must publish a records array/);
+    assert.throws(() => coverage.observe(args, { ...metadata, receipt }, exchanges, new Map()), /must publish a records array/);
+    assert.throws(() => coverage.observe([...args, '--secret-output', destination],
+      { ...metadata, receipt: { ...receipt, operation: 'OP-001' } }, exchanges, new Map()), /must publish a records array/);
+  });
+}
 
 test('every unobserved ledger position carries a pending reason', () => {
   const rows = new VariantCoverage('synthetic-test-key', root).rows();

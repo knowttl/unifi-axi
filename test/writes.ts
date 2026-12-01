@@ -57,7 +57,7 @@ export async function verifyWrites(h: Harness) {
     state = [neighbour]; mutations = 0; mode = 'normal'; reads = 0; driftOnRead = 0; changeTargetOnRead = 0; sent.length = 0;
     h.configure({ lab: profile });
     writeFileSync(bodyFile, JSON.stringify(body), { mode: 0o600 });
-    h.seed((request, response) => {
+    h.seed(async (request, response) => {
       assert.equal(request.headers['x-api-key'], h.syntheticKey);
       const url = new URL(request.url!, h.trusted.origin);
       if (url.pathname.endsWith('/info')) return { applicationVersion: version };
@@ -77,17 +77,14 @@ export async function verifyWrites(h: Harness) {
       mutations++;
       assert.equal(url.pathname, request.method === 'POST' ? base : `${base}/${id}`);
       let bytes = '';
-      request.on('data', chunk => { bytes += chunk; });
-      request.on('end', () => {
-        sent.push({ method: request.method!, path: request.url!, body: bytes ? JSON.parse(bytes) as unknown : null });
-        if (request.method === 'POST') { assert.deepEqual(JSON.parse(bytes), body); state.push(target); }
-        else { assert.equal(url.searchParams.get('force'), 'false'); state = state.filter(row => String(row.id).toLowerCase() !== id); }
-        if (mode === 'lost-ack') { request.socket.destroy(); return; }
-        if (mode === 'stall') { response.writeHead(201); response.write('{'); return; }
-        response.statusCode = request.method === 'POST' ? 201 : 200;
-        response.end(request.method === 'POST' ? JSON.stringify({ ...target, id: id.toUpperCase(), echo: h.syntheticKey }) : '');
-      });
-      return undefined;
+      for await (const chunk of request) bytes += chunk;
+      sent.push({ method: request.method!, path: request.url!, body: bytes ? JSON.parse(bytes) as unknown : null });
+      if (request.method === 'POST') { assert.deepEqual(JSON.parse(bytes), body); state.push(target); }
+      else { assert.equal(url.searchParams.get('force'), 'false'); state = state.filter(row => String(row.id).toLowerCase() !== id); }
+      if (mode === 'lost-ack') { request.socket.destroy(); return; }
+      if (mode === 'stall') { response.writeHead(201); response.write('{'); return; }
+      response.statusCode = request.method === 'POST' ? 201 : 200;
+      response.end(request.method === 'POST' ? JSON.stringify({ ...target, id: id.toUpperCase(), echo: h.syntheticKey }) : '');
     });
   };
   for (const contractVersion of ['10.6.109', '11.0.97']) {
@@ -130,7 +127,11 @@ export async function verifyWrites(h: Harness) {
     }
     const confirmation = (await run(create)).preview.confirmation;
     const requestId = `concurrent-${version}`;
-    const outcomes = await Promise.all([run(execute(create, confirmation, requestId), -1), run(execute(create, confirmation, requestId), -1)]);
+    const settled = await Promise.allSettled([run(execute(create, confirmation, requestId), -1), run(execute(create, confirmation, requestId), -1)]);
+    const outcomes = settled.map(result => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
     assert.equal(mutations, 1);
     assert.ok(outcomes.some(result => result.write?.outcome === 'verified'));
     assert.deepEqual(sent, [{ method: 'POST', path: `/proxy/network/integration/v1/sites/${site}/networks`, body }]);

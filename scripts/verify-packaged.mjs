@@ -211,7 +211,8 @@ try {
     assert.ok(timings[flag].ratio <= 2, `${flag} must remain within twice this host's bare Node median: ${JSON.stringify(timings[flag])}`);
   }
   assert.equal(new Set(rows.map(row => row.operation)).size, 73, 'No duplicate or missing results');
-  if (args[1] !== 'B1.1') rows.push(...await verifyCredentials({ executable, installed, temporary, env, guard,
+  if (args[1] !== 'B1.1') rows.push(...await verifyCredentials({ executable, installed, temporary, guard,
+    env: { ...env, NODE_COMPILE_CACHE: join(temporary, 'compile-cache') },
     journey: args[1] !== 'B1.2', writeTask: args[1] === undefined || args[1] === 'B4.11' ? 'all' : /B[34]\./.test(args[1]) ? args[1] : undefined }));
   if (args[1] === undefined || args[1] === 'B2.10') rows.push({ task: 'B2.10', acceptance: 'STEP-B2.10',
     operation: ['OP-001', 'OP-002'], direction: 'standalone-synthetic', status: 'passed-on-current-platform',

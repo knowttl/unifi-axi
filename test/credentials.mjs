@@ -14,7 +14,6 @@ import { guardEgress } from './fixtures/fake-egress.mjs';
 
 export async function verifyCredentials({ executable, installed, temporary, env, guard, journey = false, writeTask }) {
   const inventoryRows = [];
-  let fakePort;
   const home = join(temporary, 'credentials');
   mkdirSync(home, { mode: 0o700 });
   const config = join(home, 'config with spaces.json');
@@ -22,7 +21,6 @@ export async function verifyCredentials({ executable, installed, temporary, env,
   const syntheticKey = 'synthetic-"key+/=%';
   const coverage = writeTask === 'all'
     ? new (await import('./variant-coverage.ts')).VariantCoverage(syntheticKey, installed) : undefined;
-  const exchanges = [];
   const redactedForms = [syntheticKey, JSON.stringify(syntheticKey).slice(1, -1), encodeURIComponent(syntheticKey)];
   const source = { origin: 'https://localhost:9', apiKey: { env: 'SYNTHETIC_KEY' } };
   function protectWindows(path) {
@@ -55,14 +53,15 @@ Set-Acl -LiteralPath $p -AclObject $acl
     assert.equal(result.status, 0, result.stderr);
   }
   const write = (path, value) => { writeFileSync(path, value, { mode: 0o600 }); protectWindows(path); };
-  const configure = (profiles = {}, defaultProfile) => write(config, JSON.stringify({ version: 1, profiles, ...(defaultProfile ? { defaultProfile } : {}) }));
+  const configurer = path => (profiles = {}, defaultProfile) => write(path, JSON.stringify({ version: 1, profiles, ...(defaultProfile ? { defaultProfile } : {}) }));
+  const configure = configurer(config);
   configure();
 
-  async function cli(args, code = 0, overrides = {}, guarded = true) {
-    const firstExchange = exchanges.length;
+  const client = (directory, configPath, vendor, isolation = {}) => async function cli(args, code = 0, overrides = {}, guarded = true) {
+    const firstExchange = vendor.exchanges.length;
     const child = spawn(process.execPath, [...(guarded ? ['--import', guard] : []), executable, ...args], {
-      cwd: home, env: { ...env, UNIFI_AXI_CONFIG: config,
-        ...(!guarded ? { NODE_OPTIONS: `--import=${new URL('./fixtures/write-guard.ts', import.meta.url).pathname}`, UNIFI_AXI_TEST_PORT: String(fakePort) } : {}),
+      cwd: directory, env: { ...env, ...isolation, UNIFI_AXI_CONFIG: configPath,
+        ...(!guarded ? { NODE_OPTIONS: `--import=${new URL('./fixtures/write-guard.ts', import.meta.url).pathname}`, UNIFI_AXI_TEST_PORT: String(vendor.port) } : {}),
         ...overrides }, stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 15000,
     });
@@ -70,6 +69,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
     child.stdout.on('data', value => { stdout += value; });
     child.stderr.on('data', value => { stderr += value; });
     const [status, signal] = await once(child, 'close');
+    if (vendor.failure) throw vendor.failure.error;
     assert.equal(signal, null, `${args.join(' ')}\n${stdout}${stderr}`);
     if (code === -1) assert.ok([0, 1].includes(status), `${args.join(' ')}\n${stdout}${stderr}`);
     else assert.equal(status, code, `${args.join(' ')}\n${stdout}${stderr}`);
@@ -78,9 +78,12 @@ Set-Acl -LiteralPath $p -AclObject $acl
     assert.equal(existsSync(env.UNIFI_AXI_TEST_NETWORK_LOG), false, 'Offline command attempted network');
     if (code === 99) return { interrupted: true };
     const result = decode(stdout);
-    coverage?.observe(args, result, exchanges.slice(firstExchange));
+    coverage?.observe(args, result, vendor.exchanges.slice(firstExchange), vendor.previews);
     return result;
-  }
+  };
+  const primary = { exchanges: [], previews: new Map(), requests: [],
+    respond: () => ({ applicationVersion: '11.0.97', echo: syntheticKey, encoded: encodeURIComponent(syntheticKey), escaped: JSON.stringify(syntheticKey).slice(1, -1), passphrase: 'synthetic-wifi' }) };
+  const cli = client(home, config, primary);
   const status = (args = [], overrides = {}, code = 0) => cli(['auth', 'status', ...args], code, overrides);
   const error = async (expected, profiles, args = [], overrides = {}) => {
     configure(profiles);
@@ -184,61 +187,110 @@ Set-Acl -LiteralPath $p -AclObject $acl
   for (const [name, days] of [['signed', '1'], ['expired', '-1']]) {
     openssl(['x509', '-req', '-in', 'signed.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-out', `${name}.crt`, '-days', days, '-extfile', 'extensions']);
   }
-  let requests = [];
-  let respond = () => ({ applicationVersion: '11.0.97', echo: syntheticKey, encoded: encodeURIComponent(syntheticKey), escaped: JSON.stringify(syntheticKey).slice(1, -1), passphrase: 'synthetic-wifi' });
-  const server = createServer({ key: readFileSync(join(home, 'valid.key')), cert: cert('valid') }, (request, response) => {
-    if (coverage) {
-      const exchange = { method: request.method, path: request.url, request: '', response: '', status: 0 };
-      exchanges.push(exchange);
-      request.on('data', chunk => { exchange.request += chunk; });
-      const write = response.write.bind(response);
-      response.write = (chunk, ...args) => { exchange.response += chunk; return write(chunk, ...args); };
-      const end = response.end.bind(response);
-      response.end = (chunk, ...args) => {
-        if (chunk !== undefined && typeof chunk !== 'function') exchange.response += chunk;
-        exchange.status = response.statusCode;
-        return end(chunk, ...args);
-      };
-    }
-    requests.push({ method: request.method, path: request.url, host: request.headers.host, key: request.headers['x-api-key'] });
-    response.setHeader('Content-Type', 'application/json');
-    const body = respond(request, response);
-    if (body !== undefined) response.end(JSON.stringify(body));
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const port = server.address().port;
-  fakePort = port;
-  guardEgress([port], () => appendFileSync(env.UNIFI_AXI_TEST_NETWORK_LOG, 'network-attempt\n'));
-  const origin = `https://localhost:${port}`;
+  const listen = async vendor => {
+    vendor.server = createServer(serverTls, async (request, response) => {
+      try {
+        if (coverage) {
+          const exchange = { method: request.method, path: request.url, request: '', response: '', status: 0 };
+          vendor.exchanges.push(exchange);
+          request.on('data', chunk => { exchange.request += chunk; });
+          const write = response.write.bind(response);
+          response.write = (chunk, ...args) => { exchange.response += chunk; return write(chunk, ...args); };
+          const end = response.end.bind(response);
+          response.end = (chunk, ...args) => {
+            if (chunk !== undefined && typeof chunk !== 'function') exchange.response += chunk;
+            exchange.status = response.statusCode;
+            return end(chunk, ...args);
+          };
+        }
+        vendor.requests.push({ method: request.method, path: request.url, host: request.headers.host, key: request.headers['x-api-key'] });
+        response.setHeader('Content-Type', 'application/json');
+        const body = await vendor.respond(request, response);
+        if (body !== undefined) response.end(JSON.stringify(body));
+      } catch (error) {
+        vendor.failure ??= { error };
+        response.destroy();
+      }
+    });
+    vendor.server.listen(0, '127.0.0.1');
+    await once(vendor.server, 'listening');
+    vendor.port = vendor.server.address().port;
+  };
   const tls = name => ({ trustedCertificatePem: cert(name), peerFingerprintSha256: fingerprint(name), connectAddress: '127.0.0.1' });
+  const trustedTls = tls('valid');
+  const serverTls = { key: readFileSync(join(home, 'valid.key')), cert: trustedTls.trustedCertificatePem };
+  const perVersion = (name, run) => ['10.6.109', '11.0.97'].map(version => [`${name}-${version}`, h => run(h, [version])]);
+  const writeSuites = writeTask ? [
+    ...(writeTask === 'all' ? [['bodyless', async h => (await import('./bodyless.ts')).verifyBodyless(h)]] : []),
+    ...(writeTask === 'all' || writeTask.startsWith('B3.') || ['B4.0', 'B4.1'].includes(writeTask) ? [['writes', async h =>
+      (await import('./writes.ts')).verifyWrites({ ...h, task: writeTask === 'all' || writeTask.startsWith('B4.') ? 'B3.3' : writeTask })]] : []),
+    ...(writeTask === 'all' || ['B4.0', 'B4.1'].includes(writeTask) ? [['b4', async h =>
+      (await import('./b4.ts')).verifyB4({ ...h, task: writeTask === 'all' ? 'B4.1' : writeTask })]] : []),
+    ...(writeTask === 'all' || ['B4.2', 'B4.3', 'B4.4', 'B4.5', 'B4.6'].includes(writeTask) ? perVersion('policy-writes', async (h, versions) => (await import('./policy-writes.ts')).verifyPolicyWrites(h, versions)) : []),
+    ...(writeTask === 'all' || ['B4.9', 'B4.10'].includes(writeTask) ? [['guest-devices', async h => (await import('./guest-devices.ts')).verifyGuestDevices(h)]] : []),
+    ...(writeTask === 'all' || ['B4.7', 'B4.8'].includes(writeTask) ? perVersion('wifi-vouchers', async (h, versions) => (await import('./wifi-vouchers.ts')).verifyWifiVouchers(h, versions)) : []),
+    ...(writeTask === 'all' ? perVersion('protocol-variants', async (h, versions) => { await (await import('./protocol-variants.ts')).verifyProtocolVariants(h, versions); return []; }) : []),
+  ] : [];
+  const suites = journey ? [
+    ['application', async h => { await verifyApplication(h); return []; }],
+    ['reads', async h => { await verifyReads(h); return []; }],
+    ['inventory', h => { h.configure({ lab: h.trusted }); return verifyInventory(h); }],
+    ['policies', h => { h.configure({ lab: h.trusted }); return verifyPolicies(h); }],
+    ...writeSuites,
+  ] : [];
+  const vendors = [primary];
+  const fixture = async name => {
+    const directory = join(temporary, `suite-${name}`);
+    const user = join(directory, 'user');
+    const suiteHome = join(directory, 'credentials');
+    mkdirSync(user, { recursive: true });
+    mkdirSync(suiteHome, { mode: 0o700 });
+    const suiteConfig = join(suiteHome, 'config with spaces.json');
+    const vendor = { exchanges: [], previews: new Map(), requests: [], respond: () => undefined };
+    vendors.push(vendor);
+    await listen(vendor);
+    const run = client(suiteHome, suiteConfig, vendor, { HOME: user, USERPROFILE: user, APPDATA: user, LOCALAPPDATA: user,
+      XDG_CONFIG_HOME: user, XDG_STATE_HOME: user });
+    return { vendor, harness: {
+      cli: (args, code = 0, overrides = {}) => run(args, code, { ...keys, ...overrides }, false),
+      configure: configurer(suiteConfig), trusted: { origin: `https://localhost:${vendor.port}`, apiKey: { env: 'SYNTHETIC_KEY' }, tls: trustedTls },
+      home: suiteHome, config: suiteConfig, port: vendor.port, syntheticKey, installed, task: writeTask,
+      seed: handler => { vendor.requests = []; vendor.respond = handler; }, requests: () => vendor.requests,
+    } };
+  };
+  const fixtures = [];
   try {
-    const trusted = { origin, apiKey: { env: 'SYNTHETIC_KEY' }, tls: tls('valid') };
+    await listen(primary);
+    for (const [name] of suites) fixtures.push(await fixture(name));
+    const port = primary.port;
+    guardEgress([port, ...fixtures.map(({ vendor }) => vendor.port)], () => appendFileSync(env.UNIFI_AXI_TEST_NETWORK_LOG, 'network-attempt\n'));
+    const origin = `https://localhost:${port}`;
+    const trusted = { origin, apiKey: { env: 'SYNTHETIC_KEY' }, tls: trustedTls };
     configure({ tls: trusted });
     const information = await cli(['info'], 0, keys, false);
     assert.equal(information.information.applicationVersion, '11.0.97');
     assert.equal(information.information.passphrase, '[REDACTED]');
-    assert.deepEqual(requests, [{ method: 'GET', path: '/proxy/network/integration/v1/info', host: `localhost:${port}`, key: syntheticKey }]);
-    requests = [];
+    assert.deepEqual(primary.requests, [{ method: 'GET', path: '/proxy/network/integration/v1/info', host: `localhost:${port}`, key: syntheticKey }]);
+    primary.requests = [];
     configure({ file: { ...trusted, apiKey: { file: secretFile } } });
     await cli(['info'], 0, {}, false);
-    assert.equal(requests[0].key, syntheticKey, 'BOM and trailing whitespace stripped from protected key');
-    requests = [];
+    assert.equal(primary.requests[0].key, syntheticKey, 'BOM and trailing whitespace stripped from protected key');
+    primary.requests = [];
     for (const path of [config, secretFile]) {
       makeWritableByOthers(path);
       assert.equal((await cli(['info'], 1, {}, false)).error.code, 'CONFIG_INSECURE');
-      assert.equal(requests.length, 0, 'Files writable by another user send zero authenticated HTTP requests');
+      assert.equal(primary.requests.length, 0, 'Files writable by another user send zero authenticated HTTP requests');
       if (process.platform !== 'win32') chmodSync(path, 0o600);
       protectWindows(path);
     }
     configure({ untrusted: { origin: `https://127.0.0.1:${port}`, apiKey: source.apiKey } });
     assert.equal((await cli(['info'], 1, keys, false)).error.code, 'TLS_REJECTED');
-    assert.equal(requests.length, 0, 'Untrusted chain sends zero authenticated HTTP requests');
+    assert.equal(primary.requests.length, 0, 'Untrusted chain sends zero authenticated HTTP requests');
     for (const [serverName, trustName, keyName] of [['wrong', 'wrong', 'wrong'], ['signed', 'ca', 'signed'], ['expired', 'ca', 'signed'], ['signed', 'valid', 'signed']]) {
-      server.setSecureContext({ key: readFileSync(join(home, `${keyName}.key`)), cert: cert(serverName) });
+      primary.server.setSecureContext({ key: readFileSync(join(home, `${keyName}.key`)), cert: cert(serverName) });
       configure({ rejected: { ...trusted, tls: tls(trustName) } });
       assert.equal((await cli(['info'], 1, keys, false)).error.code, 'TLS_REJECTED');
-      assert.equal(requests.length, 0, `${serverName}/${trustName} rejected before authenticated HTTP`);
+      assert.equal(primary.requests.length, 0, `${serverName}/${trustName} rejected before authenticated HTTP`);
     }
     for (const overrides of [
       { ...tls('valid'), peerFingerprintSha256: '0'.repeat(64) },
@@ -249,65 +301,20 @@ Set-Acl -LiteralPath $p -AclObject $acl
       configure({ invalid: { ...trusted, tls: overrides } });
       assert.equal((await status([], keys, 1)).error.code, 'CONFIG_INVALID');
     }
-    if (journey) {
-      server.setSecureContext({ key: readFileSync(join(home, 'valid.key')), cert: cert('valid') });
-      await verifyApplication({
-        cli: (args, code = 0, overrides = {}) => cli(args, code, { ...keys, ...overrides }, false),
-        configure, trusted, config,
-        seed: handler => { requests = []; respond = handler; },
-        requests: () => requests,
-      });
-      await verifyReads({
-        cli: (args, code = 0) => cli(args, code, keys, false),
-        configure, trusted, installed,
-        seed: handler => { requests = []; respond = handler; }, requests: () => requests,
-      });
-      configure({ lab: trusted });
-      inventoryRows.push(...await verifyInventory({
-        cli: (args, code = 0) => cli(args, code, keys, false),
-        seed: handler => { requests = []; respond = handler; },
-      }));
-      inventoryRows.push(...await verifyPolicies({
-        cli: (args, code = 0) => cli(args, code, keys, false),
-        seed: handler => { requests = []; respond = handler; },
-      }));
-      if (writeTask) {
-        const { verifyWrites } = await import('./writes.ts');
-        const harness = {
-          cli: (args, code = 0, overrides = {}) => cli(args, code, { ...keys, ...overrides }, false),
-          configure, trusted, home, config, port, syntheticKey, task: writeTask,
-          seed: handler => { requests = []; respond = handler; }, requests: () => requests,
-        };
-        if (writeTask === 'all') {
-          const { verifyBodyless } = await import('./bodyless.ts');
-          inventoryRows.push(...await verifyBodyless(harness));
-        }
-        if (writeTask === 'all' || writeTask.startsWith('B3.') || ['B4.0', 'B4.1'].includes(writeTask)) inventoryRows.push(...await verifyWrites({ ...harness, task: writeTask === 'all' || writeTask.startsWith('B4.') ? 'B3.3' : writeTask }));
-        if (writeTask === 'all' || ['B4.0', 'B4.1'].includes(writeTask)) {
-          const { verifyB4 } = await import('./b4.ts');
-          inventoryRows.push(...await verifyB4({ ...harness, task: writeTask === 'all' ? 'B4.1' : writeTask }));
-        }
-        if (writeTask === 'all' || ['B4.2', 'B4.3', 'B4.4', 'B4.5', 'B4.6'].includes(writeTask)) {
-          const { verifyPolicyWrites } = await import('./policy-writes.ts');
-          inventoryRows.push(...await verifyPolicyWrites(harness));
-        }
-        if (writeTask === 'all' || ['B4.9', 'B4.10'].includes(writeTask)) {
-          const { verifyGuestDevices } = await import('./guest-devices.ts');
-          inventoryRows.push(...await verifyGuestDevices(harness));
-        }
-        if (writeTask === 'all' || ['B4.7', 'B4.8'].includes(writeTask)) {
-          const { verifyWifiVouchers } = await import('./wifi-vouchers.ts');
-          inventoryRows.push(...await verifyWifiVouchers(harness));
-        }
-        if (writeTask === 'all') {
-          const { verifyProtocolVariants } = await import('./protocol-variants.ts');
-          await verifyProtocolVariants(harness);
-        }
-      }
-    }
+    const settled = await Promise.allSettled(suites.map(async ([, run], index) => run(fixtures[index].harness)));
+    const failures = settled.flatMap((result, index) => {
+      const { failure } = fixtures[index].vendor;
+      if (failure) return [failure.error];
+      return result.status === 'rejected' ? [result.reason] : [];
+    });
+    if (failures.length) throw failures.length === 1 ? failures[0] : new AggregateError(failures, `${failures.length} journey suites failed`);
+    for (const result of settled) inventoryRows.push(...result.value);
   } finally {
-    server.closeAllConnections();
-    await new Promise(resolve => server.close(resolve));
+    for (const { server } of vendors) {
+      if (!server) continue;
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
   }
   const schema = JSON.parse(readFileSync(join(installed, 'dist/axi-credential.schema.json'), 'utf8'));
   assert.equal(schema.properties.apiKey['x-secret'], true, 'Packaged host-facing credential schema marks the secret field');

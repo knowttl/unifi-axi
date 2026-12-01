@@ -64,7 +64,7 @@ export const wifiVariants = ['STANDARD', 'IOT_OPTIMIZED'].flatMap(type => securi
       dtimPeriodByFrequencyGHzOverride: { '2.4': 3, '5': 2, '6': 1 }, handoffSuggestionsConfiguration: { band5GHzRssiThreshold: -70, band6GHzRssiThreshold: -80 } };
   })));
 
-export async function verifyWifiVouchers(h: Harness) {
+export async function verifyWifiVouchers(h: Harness, versions: readonly string[]) {
   const rows: Row[] = [];
   const guard = fileURLToPath(new URL('./fixtures/write-guard.ts', import.meta.url));
   const env = { NODE_OPTIONS: `--import=${guard}`, UNIFI_AXI_TEST_PORT: String(h.port), UNIFI_AXI_WRITE_LOG: join(h.home, 'wifi-voucher-journal') };
@@ -74,7 +74,7 @@ export async function verifyWifiVouchers(h: Harness) {
   const bodyFile = join(h.home, 'wifi-voucher-body.json');
   const execute = (args: string[], confirmation: string, requestId: string) => [...args, '--execute', '--confirm', confirmation, '--request-id', requestId];
   h.configure({ lab: profile });
-  for (const version of ['10.6.109', '11.0.97']) {
+  for (const version of versions) {
     for (const family of ['wifi', 'voucher'] as const) {
       if (family === 'voucher' && h.task === 'B4.7') continue;
       if (process.platform === 'win32') { rows.push({ task: h.task, status: 'pending-native-windows' }); continue; }
@@ -91,7 +91,7 @@ export async function verifyWifiVouchers(h: Harness) {
       let badAck = 0;
       let uppercaseVoucherIds = false;
       let changeBulkName = false;
-      h.seed((request, response) => {
+      h.seed(async (request, response) => {
         assert.equal(request.headers['x-api-key'], h.syntheticKey);
         const url = new URL(request.url!, h.trusted.origin);
         if (url.pathname.endsWith('/info')) return { applicationVersion: version };
@@ -102,41 +102,39 @@ export async function verifyWifiVouchers(h: Harness) {
           return { offset: 0, limit: 25, count: filtered.length, totalCount: filtered.length, data: filtered };
         }
         let bytes = '';
-        request.on('data', chunk => { bytes += chunk; });
-        request.on('end', () => {
-          const parsed = bytes ? JSON.parse(bytes) as Row : null;
-          mutations.push({ method: request.method!, path: request.url!, body: parsed });
-          if (badAck) { response.statusCode = badAck; response.end(badAck === 400 ? JSON.stringify(vendorErrors.wifiFastRoaming) : '{}'); return; }
-          let result: unknown;
-          if (request.method === 'POST') {
-            const count = Number(parsed!.count ?? 1);
-            const created = ids.slice(0, count).map(id => decorate(Object.fromEntries(Object.entries(parsed!).filter(([key]) => key !== 'count')),
-              uppercaseVoucherIds ? id.toUpperCase() : id));
-            state.push(...created);
-            result = family === 'wifi' ? created[0] : { vouchers: created };
-          } else if (request.method === 'PUT') {
-            const row = decorate(parsed!, id);
-            state = state.map(old => old.id === id ? row : old);
-            result = row;
-          } else if (url.pathname === collection) {
-            if (injectLate) state.push(decorate(body, ids[3]!));
-            // Parse the serialized conjunction independently, then evaluate the ID set.
-            const match = /^and\(name\.eq\('([^']+)'\),id\.in\(([^)]+)\)\)$/.exec(url.searchParams.get('filter')!);
-            assert.ok(match, 'Bulk request retains the original predicate AND a UUID set');
-            assert.equal(match[1], body.name);
-            const approved = match[2]!.split(',');
-            assert.deepEqual(approved, ids.slice(0, 3));
-            if (changeBulkName) state[1] = { ...state[1], name: 'Changed after final read' };
-            const previousCount = state.length;
-            state = state.filter(row => row.name !== match[1] || !approved.includes(String(row.id).toLowerCase()));
-            result = { vouchersDeleted: previousCount - state.length };
-          } else {
-            state = state.filter(row => row.id !== id);
-            result = family === 'wifi' ? undefined : { vouchersDeleted: 1 };
-          }
-          response.statusCode = request.method === 'POST' ? 201 : 200;
-          response.end(result === undefined ? '' : JSON.stringify(result));
-        });
+        for await (const chunk of request) bytes += chunk;
+        const parsed = bytes ? JSON.parse(bytes) as Row : null;
+        mutations.push({ method: request.method!, path: request.url!, body: parsed });
+        if (badAck) { response.statusCode = badAck; response.end(badAck === 400 ? JSON.stringify(vendorErrors.wifiFastRoaming) : '{}'); return; }
+        let result: unknown;
+        if (request.method === 'POST') {
+          const count = Number(parsed!.count ?? 1);
+          const created = ids.slice(0, count).map(id => decorate(Object.fromEntries(Object.entries(parsed!).filter(([key]) => key !== 'count')),
+            uppercaseVoucherIds ? id.toUpperCase() : id));
+          state.push(...created);
+          result = family === 'wifi' ? created[0] : { vouchers: created };
+        } else if (request.method === 'PUT') {
+          const row = decorate(parsed!, id);
+          state = state.map(old => old.id === id ? row : old);
+          result = row;
+        } else if (url.pathname === collection) {
+          if (injectLate) state.push(decorate(body, ids[3]!));
+          // Parse the serialized conjunction independently, then evaluate the ID set.
+          const match = /^and\(name\.eq\('([^']+)'\),id\.in\(([^)]+)\)\)$/.exec(url.searchParams.get('filter')!);
+          assert.ok(match, 'Bulk request retains the original predicate AND a UUID set');
+          assert.equal(match[1], body.name);
+          const approved = match[2]!.split(',');
+          assert.deepEqual(approved, ids.slice(0, 3));
+          if (changeBulkName) state[1] = { ...state[1], name: 'Changed after final read' };
+          const previousCount = state.length;
+          state = state.filter(row => row.name !== match[1] || !approved.includes(String(row.id).toLowerCase()));
+          result = { vouchersDeleted: previousCount - state.length };
+        } else {
+          state = state.filter(row => row.id !== id);
+          result = family === 'wifi' ? undefined : { vouchersDeleted: 1 };
+        }
+        response.statusCode = request.method === 'POST' ? 201 : 200;
+        response.end(result === undefined ? '' : JSON.stringify(result));
       });
       for (const count of family === 'wifi' ? [1] : [undefined, 3]) {
         state = [neighbour];

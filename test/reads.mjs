@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import vendorErrors from './fixtures/vendor-errors.json' with { type: 'json' };
 
 const records = Array.from({ length: 3 }, (_, index) => ({
@@ -80,13 +81,22 @@ export async function verifyReads({ cli, configure, trusted, seed, requests, ins
 
   const { readJson } = await import(pathToFileURL(join(installed, 'dist/transport.js')));
   const intervals = [];
-  seed((request, response) => {
+  const pair = Promise.withResolvers();
+  seed(async (request, response) => {
     const interval = { start: performance.now(), end: Infinity };
     intervals.push(interval);
+    if (intervals.length === 2) pair.resolve(true);
+    if (intervals.length === 1) {
+      assert.equal(await Promise.race([pair.promise, setTimeout(5000, false, { ref: false })]), true,
+        'The second authenticated read arrives while the first is still in flight');
+    }
     // Synthetic server latency keeps competing reads in flight together.
-    setTimeout(() => { interval.end = performance.now(); response.end(JSON.stringify(info)); }, 30);
+    await setTimeout(30);
+    interval.end = performance.now();
+    response.end(JSON.stringify(info));
   });
-  await Promise.all(Array.from({ length: 6 }, () => readJson(trusted, 'synthetic-concurrency-key', '/v1/info')));
+  const settled = await Promise.allSettled(Array.from({ length: 6 }, () => readJson(trusted, 'synthetic-concurrency-key', '/v1/info')));
+  for (const result of settled) if (result.status === 'rejected') throw result.reason;
   assert.equal(intervals.length, 6);
   const events = intervals.flatMap(interval => [[interval.start, 1], [interval.end, -1]]).sort((a, b) => a[0] - b[0]);
   let active = 0, peak = 0;

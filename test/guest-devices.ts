@@ -67,7 +67,7 @@ export async function verifyGuestDevices(h: Harness) {
       const profile = { ...h.trusted, siteId: site, writes: { allowWrites: true,
         operations: [entry.grant, ...(entry.body?.action ? [`${entry.grant}:${String(entry.body.action)}`] : [])] } };
       h.configure({ lab: profile });
-      h.seed((request, response) => {
+      h.seed(async (request, response) => {
         assert.equal(request.headers['x-api-key'], h.syntheticKey);
         const url = new URL(request.url!, h.trusted.origin);
         if (url.pathname.endsWith('/info')) return { applicationVersion: version };
@@ -95,23 +95,21 @@ export async function verifyGuestDevices(h: Harness) {
           return { offset: 0, limit: 25, count: data.length, totalCount: data.length, data };
         }
         let bytes = '';
-        request.on('data', chunk => { bytes += chunk; });
-        request.on('end', () => {
-          sent.push({ method: request.method!, path: request.url!, body: bytes ? JSON.parse(bytes) as unknown : null });
-          if (failure) { response.statusCode = 403; response.end('{}'); return; }
-          completed++;
-          let result: unknown;
-          if (guest) {
-            const authorized = entry.body!.action === 'AUTHORIZE_GUEST_ACCESS';
-            state = state.map(row => row.id === id ? { ...row, access: { type: 'GUEST', authorized,
-              ...(authorized ? { authorization } : {}) } } : row);
-            result = { action: entry.body!.action, ...(authorized ? { grantedAuthorization: authorization } : { revokedAuthorization: authorization }) };
-          } else if (adopt) { state.push(adoptedDevice); available = false;
-            result = wrongAdoptionAck ? { ...adoptedDevice, macAddress: neighbour.macAddress } : adoptedDevice; }
-          else if (entry.operation === 'OP-020') state = state.filter(row => row.id !== id);
-          response.statusCode = 200;
-          response.end(result === undefined ? '' : JSON.stringify(result));
-        });
+        for await (const chunk of request) bytes += chunk;
+        sent.push({ method: request.method!, path: request.url!, body: bytes ? JSON.parse(bytes) as unknown : null });
+        if (failure) { response.statusCode = 403; response.end('{}'); return; }
+        completed++;
+        let result: unknown;
+        if (guest) {
+          const authorized = entry.body!.action === 'AUTHORIZE_GUEST_ACCESS';
+          state = state.map(row => row.id === id ? { ...row, access: { type: 'GUEST', authorized,
+            ...(authorized ? { authorization } : {}) } } : row);
+          result = { action: entry.body!.action, ...(authorized ? { grantedAuthorization: authorization } : { revokedAuthorization: authorization }) };
+        } else if (adopt) { state.push(adoptedDevice); available = false;
+          result = wrongAdoptionAck ? { ...adoptedDevice, macAddress: neighbour.macAddress } : adoptedDevice; }
+        else if (entry.operation === 'OP-020') state = state.filter(row => row.id !== id);
+        response.statusCode = 200;
+        response.end(result === undefined ? '' : JSON.stringify(result));
       });
       const args = [...entry.command, ...(entry.body ? ['--body-file', bodyFile] : [])];
       const execute = (confirmation: string, label: string) => [...args, '--execute', '--confirm', confirmation,

@@ -58,12 +58,19 @@ function command(bin, args, options = {}) {
 async function pool(items, run, width = availableParallelism()) {
   const results = new Array(items.length);
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(width, items.length) }, async () => {
-    while (next < items.length) {
+  let failure;
+  const workers = Array.from({ length: Math.min(width, items.length) }, async () => {
+    while (failure === undefined && next < items.length) {
       const index = next++;
-      results[index] = await run(items[index]);
+      try {
+        results[index] = await run(items[index]);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
-  }));
+  });
+  await Promise.all(workers);
+  if (failure) throw failure.error;
   return results;
 }
 

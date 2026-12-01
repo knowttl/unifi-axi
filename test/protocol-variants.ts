@@ -30,7 +30,7 @@ export function protocolVariants(version: string) {
   return [...selected.values()];
 }
 
-export async function verifyProtocolVariants(h: Harness, versions: readonly string[], shard = { index: 0, count: 1 }) {
+export async function verifyProtocolVariants(h: Harness, versions: readonly string[], shard: { index: number; count: number }) {
   const file = join(h.home, 'protocol-variant.json');
   const run = (args: string[]) => h.cli(args, 0, { UNIFI_AXI_WRITE_LOG: join(h.home, 'protocol-variant-journal') });
   const base = `/proxy/network/integration/v1/sites/${site}/firewall/policies`;

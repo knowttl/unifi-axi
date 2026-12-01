@@ -10,6 +10,7 @@ commands:
     fi
   lint: pnpm lint
 review:
+  max_fix_rounds: 2
   path_instructions:
     - path: "**"
       instructions: |

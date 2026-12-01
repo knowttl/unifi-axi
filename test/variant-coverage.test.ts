@@ -85,17 +85,48 @@ test('operation success requires a matching executed write exchange', () => {
   assert.equal(coverage.operationRows('10.6.109').find(row => row.operation === 'OP-031')?.status, 'passed');
 });
 
-test('a secret-output receipt without public records witnesses no paged voucher response (b4 crash under concurrent suites)', () => {
+test('a prior single page cannot mask an incorrect multi-page completion flag', () => {
+  const version = '10.6.109';
   const coverage = new VariantCoverage('synthetic-test-key', root);
-  const page = { offset: 0, limit: 25, count: 1, totalCount: 1, data: [{ id, code: '4861409510', name: 'Synthetic voucher' }] };
-  const receipt = { ids: [id], offset: 0, count: 1, totalCount: 1, complete: true,
-    receipt: { operation: 'OP-044', path: '/synthetic/vouchers.json', delivered: true } };
-  coverage.observe(['hotspot', 'voucher', 'list', '--secret-output', '/synthetic/vouchers.json'], receipt, [
-    { method: 'GET', path: '/proxy/network/integration/v1/info', request: '', response: '{"applicationVersion":"10.6.109"}', status: 200 },
-    { method: 'GET', path: `/proxy/network/integration/v1/sites/${site}/hotspot/vouchers?offset=0&limit=25`, request: '', response: JSON.stringify(page), status: 200 },
-  ], new Map());
-  assert.deepEqual(coverage.rows().filter(row => row.operation === 'OP-044' && row.version === '10.6.109' && row.status === 'passed'), []);
+  const args = ['firewall', 'policy', 'list'];
+  const records = [firewallRecord(version), { ...firewallRecord(version), id: '8c850c83-1111-4111-8111-000000000002' }];
+  const info: Exchange = { method: 'GET', path: '/proxy/network/integration/v1/info', request: '',
+    response: JSON.stringify({ applicationVersion: version }), status: 200 };
+  const page = (offset: number, totalCount: number): Exchange => ({ method: 'GET', path: `${base}?offset=${offset}&limit=1`,
+    request: '', response: JSON.stringify({ offset, limit: 1, count: 1, totalCount, data: [records[offset]] }), status: 200 });
+  coverage.observe(args, { firewallPolicies: [records[0]], offset: 0, count: 1, totalCount: 1, complete: true },
+    [info, page(0, 1)], new Map());
+  const exchanges = [info, page(0, 2), page(1, 2)];
+  const result = { firewallPolicies: records, offset: 0, count: 2, totalCount: 2, complete: true };
+  coverage.observe(args, result, exchanges, new Map());
+  assert.throws(() => coverage.observe(args, { ...result, complete: false }, exchanges, new Map()), { code: 'ERR_ASSERTION' });
 });
+
+for (const [operation, command, path, key, record] of [
+  ['OP-044', 'hotspot voucher list', 'hotspot/vouchers', 'vouchers', { id, code: '4861409510', name: 'Synthetic voucher' }],
+  ['OP-069', 'wifi broadcast list', 'wifi/broadcasts', 'wifiBroadcasts', { id, name: 'Synthetic Wi-Fi' }],
+] as const) {
+  test(`${command} omits public records only for a matching secret-output receipt`, () => {
+    const coverage = new VariantCoverage('synthetic-test-key', root);
+    const page = { offset: 0, limit: 25, count: 1, totalCount: 1, data: [record] };
+    const destination = '/synthetic/secrets.json';
+    const metadata = { ids: [id], offset: 0, count: 1, totalCount: 1, complete: true };
+    const receipt = { operation, path: destination, delivered: true };
+    const exchanges: Exchange[] = [
+      { method: 'GET', path: '/proxy/network/integration/v1/info', request: '', response: '{"applicationVersion":"10.6.109"}', status: 200 },
+      { method: 'GET', path: `/proxy/network/integration/v1/sites/${site}/${path}?offset=0&limit=25`,
+        request: '', response: JSON.stringify(page), status: 200 },
+    ];
+    const args = command.split(' ');
+    coverage.observe([...args, '--secret-output', destination], { ...metadata, receipt }, exchanges, new Map());
+    coverage.observe([...args, `--secret-output=${destination}`], { ...metadata, receipt }, exchanges, new Map());
+    assert.deepEqual(coverage.rows().filter(row => row.operation === operation && row.version === '10.6.109' && row.status === 'passed'), []);
+    assert.throws(() => coverage.observe(args, { ...metadata, [key]: {} }, exchanges, new Map()), /must publish a records array/);
+    assert.throws(() => coverage.observe(args, { ...metadata, receipt }, exchanges, new Map()), /must publish a records array/);
+    assert.throws(() => coverage.observe([...args, '--secret-output', destination],
+      { ...metadata, receipt: { ...receipt, operation: 'OP-001' } }, exchanges, new Map()), /must publish a records array/);
+  });
+}
 
 test('every unobserved ledger position carries a pending reason', () => {
   const rows = new VariantCoverage('synthetic-test-key', root).rows();

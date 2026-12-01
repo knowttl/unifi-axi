@@ -140,7 +140,11 @@ export class VariantCoverage {
     if ((operation.effect === 'read' || write) && matching.some(exchange => exchange.status >= 200 && exchange.status < 300)) {
       this.successfulOperations.add(`${version}:${operation.id}`);
     }
-    for (const entry of this.entries.filter(entry => entry.operation === operation.id && entry.version === version && !this.observed.has(entry.key))) {
+    const receipt = object(result.receipt);
+    const exportDelivered = ['OP-044', 'OP-069'].includes(operation.id) && receipt?.operation === operation.id &&
+      receipt.delivered === true && typeof receipt.path === 'string' && args.some((arg, index) =>
+        (arg === '--secret-output' && args[index + 1] === receipt.path) || arg === `--secret-output=${receipt.path}`);
+    entries: for (const entry of this.entries.filter(entry => entry.operation === operation.id && entry.version === version)) {
       const { variant, position } = entry;
       if (position.direction === 'parameter') continue;
       for (const exchange of matching) {
@@ -150,6 +154,7 @@ export class VariantCoverage {
           if (write && exchange.status === 200 && exchange.response === '') {
             assert.equal(write.operation, operation.id);
             this.observed.add(entry.key);
+            continue entries;
           }
           continue;
         }
@@ -157,8 +162,10 @@ export class VariantCoverage {
         let published = write ? previews.get(previewKey) : result[names[operation.id]!];
         const page = object(wire);
         if (!write && Array.isArray(page?.data)) {
+          if (published === undefined && exportDelivered) continue;
+          assert.ok(Array.isArray(published), `${operation.command} must publish a records array`);
           const start = Number(new URL(exchange.path, 'https://synthetic.invalid').searchParams.get('offset') ?? 0) - Number(result.offset ?? 0);
-          published = Array.isArray(published) ? { ...page, data: published.slice(start, start + page.data.length) } : undefined;
+          published = { ...page, data: published.slice(start, start + page.data.length) };
         }
         for (const witness of witnesses(wire, parts(position.pointer))) {
           if (!position.conditions.every(condition => {
@@ -190,9 +197,8 @@ export class VariantCoverage {
             assert.deepEqual(visible, redacted);
           } else if (object(wire)?.id !== undefined) assert.equal(write.target, String(object(wire)!.id).toLowerCase());
           this.observed.add(entry.key);
-          break;
+          continue entries;
         }
-        if (this.observed.has(entry.key)) break;
       }
     }
   }

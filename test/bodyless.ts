@@ -42,7 +42,7 @@ export async function verifyBodyless(h: Harness) {
         const sent: unknown[] = [];
         let acknowledged = false;
         let verificationRestored = false;
-        h.seed((request, response) => {
+        h.seed(async (request, response) => {
           assert.equal(request.headers['x-api-key'], h.syntheticKey);
           const url = new URL(request.url!, h.trusted.origin);
           if (url.pathname.endsWith('/info')) return { applicationVersion: version };
@@ -61,15 +61,13 @@ export async function verifyBodyless(h: Harness) {
           assert.equal(url.pathname, `${base}/${id}${route.suffix ?? ''}`);
           assert.equal(url.search, ['OP-050', 'OP-071'].includes(route.operation) ? '?force=false' : '', `${route.operation} ${version}`);
           let bytes = '';
-          request.on('data', chunk => { bytes += chunk; });
-          request.on('end', () => {
-            sent.push({ method: request.method, body: bytes ? JSON.parse(bytes) as unknown : null });
-            if (mode === 'http-failure') { response.statusCode = 403; response.end(); return; }
-            if (!route.body) state = [neighbour];
-            acknowledged = true;
-            response.statusCode = 200;
-            response.end();
-          });
+          for await (const chunk of request) bytes += chunk;
+          sent.push({ method: request.method, body: bytes ? JSON.parse(bytes) as unknown : null });
+          if (mode === 'http-failure') { response.statusCode = 403; response.end(); return; }
+          if (!route.body) state = [neighbour];
+          acknowledged = true;
+          response.statusCode = 200;
+          response.end();
         });
         if (version === '11.0.97' && route.path === 'devices') {
           assert.equal((await run(args, 1)).error.code, 'CONTRACT_CONFLICT');

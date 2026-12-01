@@ -91,7 +91,7 @@ export async function verifyWifiVouchers(h: Harness, versions: readonly string[]
       let badAck = 0;
       let uppercaseVoucherIds = false;
       let changeBulkName = false;
-      h.seed((request, response) => {
+      h.seed(async (request, response) => {
         assert.equal(request.headers['x-api-key'], h.syntheticKey);
         const url = new URL(request.url!, h.trusted.origin);
         if (url.pathname.endsWith('/info')) return { applicationVersion: version };
@@ -102,41 +102,39 @@ export async function verifyWifiVouchers(h: Harness, versions: readonly string[]
           return { offset: 0, limit: 25, count: filtered.length, totalCount: filtered.length, data: filtered };
         }
         let bytes = '';
-        request.on('data', chunk => { bytes += chunk; });
-        request.on('end', () => {
-          const parsed = bytes ? JSON.parse(bytes) as Row : null;
-          mutations.push({ method: request.method!, path: request.url!, body: parsed });
-          if (badAck) { response.statusCode = badAck; response.end(badAck === 400 ? JSON.stringify(vendorErrors.wifiFastRoaming) : '{}'); return; }
-          let result: unknown;
-          if (request.method === 'POST') {
-            const count = Number(parsed!.count ?? 1);
-            const created = ids.slice(0, count).map(id => decorate(Object.fromEntries(Object.entries(parsed!).filter(([key]) => key !== 'count')),
-              uppercaseVoucherIds ? id.toUpperCase() : id));
-            state.push(...created);
-            result = family === 'wifi' ? created[0] : { vouchers: created };
-          } else if (request.method === 'PUT') {
-            const row = decorate(parsed!, id);
-            state = state.map(old => old.id === id ? row : old);
-            result = row;
-          } else if (url.pathname === collection) {
-            if (injectLate) state.push(decorate(body, ids[3]!));
-            // Parse the serialized conjunction independently, then evaluate the ID set.
-            const match = /^and\(name\.eq\('([^']+)'\),id\.in\(([^)]+)\)\)$/.exec(url.searchParams.get('filter')!);
-            assert.ok(match, 'Bulk request retains the original predicate AND a UUID set');
-            assert.equal(match[1], body.name);
-            const approved = match[2]!.split(',');
-            assert.deepEqual(approved, ids.slice(0, 3));
-            if (changeBulkName) state[1] = { ...state[1], name: 'Changed after final read' };
-            const previousCount = state.length;
-            state = state.filter(row => row.name !== match[1] || !approved.includes(String(row.id).toLowerCase()));
-            result = { vouchersDeleted: previousCount - state.length };
-          } else {
-            state = state.filter(row => row.id !== id);
-            result = family === 'wifi' ? undefined : { vouchersDeleted: 1 };
-          }
-          response.statusCode = request.method === 'POST' ? 201 : 200;
-          response.end(result === undefined ? '' : JSON.stringify(result));
-        });
+        for await (const chunk of request) bytes += chunk;
+        const parsed = bytes ? JSON.parse(bytes) as Row : null;
+        mutations.push({ method: request.method!, path: request.url!, body: parsed });
+        if (badAck) { response.statusCode = badAck; response.end(badAck === 400 ? JSON.stringify(vendorErrors.wifiFastRoaming) : '{}'); return; }
+        let result: unknown;
+        if (request.method === 'POST') {
+          const count = Number(parsed!.count ?? 1);
+          const created = ids.slice(0, count).map(id => decorate(Object.fromEntries(Object.entries(parsed!).filter(([key]) => key !== 'count')),
+            uppercaseVoucherIds ? id.toUpperCase() : id));
+          state.push(...created);
+          result = family === 'wifi' ? created[0] : { vouchers: created };
+        } else if (request.method === 'PUT') {
+          const row = decorate(parsed!, id);
+          state = state.map(old => old.id === id ? row : old);
+          result = row;
+        } else if (url.pathname === collection) {
+          if (injectLate) state.push(decorate(body, ids[3]!));
+          // Parse the serialized conjunction independently, then evaluate the ID set.
+          const match = /^and\(name\.eq\('([^']+)'\),id\.in\(([^)]+)\)\)$/.exec(url.searchParams.get('filter')!);
+          assert.ok(match, 'Bulk request retains the original predicate AND a UUID set');
+          assert.equal(match[1], body.name);
+          const approved = match[2]!.split(',');
+          assert.deepEqual(approved, ids.slice(0, 3));
+          if (changeBulkName) state[1] = { ...state[1], name: 'Changed after final read' };
+          const previousCount = state.length;
+          state = state.filter(row => row.name !== match[1] || !approved.includes(String(row.id).toLowerCase()));
+          result = { vouchersDeleted: previousCount - state.length };
+        } else {
+          state = state.filter(row => row.id !== id);
+          result = family === 'wifi' ? undefined : { vouchersDeleted: 1 };
+        }
+        response.statusCode = request.method === 'POST' ? 201 : 200;
+        response.end(result === undefined ? '' : JSON.stringify(result));
       });
       for (const count of family === 'wifi' ? [1] : [undefined, 3]) {
         state = [neighbour];

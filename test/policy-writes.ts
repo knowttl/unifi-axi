@@ -48,7 +48,7 @@ export async function verifyPolicyWrites(h: Harness, versions: readonly string[]
         h.configure({ lab: profile }); state = [initial, neighbour]; mutations = 0; sent = undefined; mode = 'normal'; retained = {};
         order = family.task === 'B4.2' ? { orderedFirewallPolicyIds: { beforeSystemDefined: [id], afterSystemDefined: [neighbourId] } } : { orderedAclRuleIds: [id, neighbourId] };
         orderingSelectors = family.task === 'B4.2' ? { sourceFirewallZoneId: id, destinationFirewallZoneId: neighbourId } : {};
-        h.seed((request, response) => {
+        h.seed(async (request, response) => {
           assert.equal(request.headers['x-api-key'], h.syntheticKey);
           const url = new URL(request.url!, h.trusted.origin);
           if (url.pathname.endsWith('/info')) return { applicationVersion: version };
@@ -70,24 +70,21 @@ export async function verifyPolicyWrites(h: Harness, versions: readonly string[]
             assert.equal(url.search, '');
           }
           let bytes = '';
-          request.on('data', chunk => { bytes += chunk; });
-          request.on('end', () => {
-            sent = bytes ? JSON.parse(bytes) as Row : null;
-            if (mode === 'referenced') { response.writeHead(409); response.end(); return; }
-            let result: Row | undefined;
-            if (url.pathname.endsWith('/ordering')) { order = sent as Row; result = order; }
-            else if (request.method === 'DELETE') state = state.filter(row => row.id !== id);
-            else {
-              result = { ...(request.method === 'PATCH' ? state.find(row => row.id === id) : {}),
-                ...(family.task === 'B4.2' && version === '11.0.97' && request.method !== 'PATCH' ? { reportFlowEnabled: true } : {}),
-                ...(sent as Row), id, index: 0, metadata: { origin: 'USER_DEFINED' } };
-              state = [...state.filter(row => row.id !== id), { ...result, ...retained }];
-            }
-            if (mode === 'lost-ack') { request.socket.destroy(); return; }
-            response.statusCode = request.method === 'POST' ? 201 : 200;
-            response.end(result ? JSON.stringify(result) : '');
-          });
-          return undefined;
+          for await (const chunk of request) bytes += chunk;
+          sent = bytes ? JSON.parse(bytes) as Row : null;
+          if (mode === 'referenced') { response.writeHead(409); response.end(); return; }
+          let result: Row | undefined;
+          if (url.pathname.endsWith('/ordering')) { order = sent as Row; result = order; }
+          else if (request.method === 'DELETE') state = state.filter(row => row.id !== id);
+          else {
+            result = { ...(request.method === 'PATCH' ? state.find(row => row.id === id) : {}),
+              ...(family.task === 'B4.2' && version === '11.0.97' && request.method !== 'PATCH' ? { reportFlowEnabled: true } : {}),
+              ...(sent as Row), id, index: 0, metadata: { origin: 'USER_DEFINED' } };
+            state = [...state.filter(row => row.id !== id), { ...result, ...retained }];
+          }
+          if (mode === 'lost-ack') { request.socket.destroy(); return; }
+          response.statusCode = request.method === 'POST' ? 201 : 200;
+          response.end(result ? JSON.stringify(result) : '');
         });
       };
       const command = (action: string, body?: Row) => {

@@ -170,7 +170,7 @@ export async function verifyB4(h: Harness) {
       let failVerification = false;
       let retained: Record<string, unknown> = {};
       let omitGuarding = false;
-      h.seed((request, response) => {
+      h.seed(async (request, response) => {
         assert.equal(request.headers['x-api-key'], h.syntheticKey);
         const url = new URL(request.url!, h.trusted.origin);
         if (url.pathname.endsWith('/info')) return { applicationVersion: version };
@@ -187,21 +187,19 @@ export async function verifyB4(h: Harness) {
         }
         assert.equal(url.pathname, request.method === 'POST' ? path : `${path}/${id}`);
         let bytes = '';
-        request.on('data', chunk => { bytes += chunk; });
-        request.on('end', () => {
-          const parsed = bytes ? JSON.parse(bytes) as unknown : null;
-          sent.push({ method: request.method!, path: request.url!, body: parsed });
-          if (request.method === 'DELETE') state = state.filter(row => row.id !== id);
-          else {
-            const row: Record<string, unknown> = { ...(parsed as Record<string, unknown>), ...retained, id, default: false, metadata: responseMetadata };
-            if (omitGuarding) delete row.dhcpGuarding;
-            state = request.method === 'POST' ? [...state, row] : state.map(old => old.id === id ? row : old);
-          }
-          if (lostAck) { request.socket.destroy(); return; }
-          failVerification = failAfterAck;
-          response.statusCode = request.method === 'POST' ? 201 : 200;
-          response.end(request.method === 'DELETE' ? '' : JSON.stringify(state.find(row => row.id === id)));
-        });
+        for await (const chunk of request) bytes += chunk;
+        const parsed = bytes ? JSON.parse(bytes) as unknown : null;
+        sent.push({ method: request.method!, path: request.url!, body: parsed });
+        if (request.method === 'DELETE') state = state.filter(row => row.id !== id);
+        else {
+          const row: Record<string, unknown> = { ...(parsed as Record<string, unknown>), ...retained, id, default: false, metadata: responseMetadata };
+          if (omitGuarding) delete row.dhcpGuarding;
+          state = request.method === 'POST' ? [...state, row] : state.map(old => old.id === id ? row : old);
+        }
+        if (lostAck) { request.socket.destroy(); return; }
+        failVerification = failAfterAck;
+        response.statusCode = request.method === 'POST' ? 201 : 200;
+        response.end(request.method === 'DELETE' ? '' : JSON.stringify(state.find(row => row.id === id)));
       });
       for (const [verb, operation, method] of [['create', 'OP-049', 'POST'], ['update', 'OP-052', 'PUT']] as const) {
         const requested = verb === 'create' ? body : { ...body, name: 'Replacement name', enabled: false };

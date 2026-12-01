@@ -69,6 +69,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
     child.stdout.on('data', value => { stdout += value; });
     child.stderr.on('data', value => { stderr += value; });
     const [status, signal] = await once(child, 'close');
+    if (vendor.failure) throw vendor.failure.error;
     assert.equal(signal, null, `${args.join(' ')}\n${stdout}${stderr}`);
     if (code === -1) assert.ok([0, 1].includes(status), `${args.join(' ')}\n${stdout}${stderr}`);
     else assert.equal(status, code, `${args.join(' ')}\n${stdout}${stderr}`);
@@ -187,31 +188,37 @@ Set-Acl -LiteralPath $p -AclObject $acl
     openssl(['x509', '-req', '-in', 'signed.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-out', `${name}.crt`, '-days', days, '-extfile', 'extensions']);
   }
   const listen = async vendor => {
-    vendor.server = createServer({ key: readFileSync(join(home, 'valid.key')), cert: cert('valid') }, (request, response) => {
-      if (coverage) {
-        const exchange = { method: request.method, path: request.url, request: '', response: '', status: 0 };
-        vendor.exchanges.push(exchange);
-        request.on('data', chunk => { exchange.request += chunk; });
-        const write = response.write.bind(response);
-        response.write = (chunk, ...args) => { exchange.response += chunk; return write(chunk, ...args); };
-        const end = response.end.bind(response);
-        response.end = (chunk, ...args) => {
-          if (chunk !== undefined && typeof chunk !== 'function') exchange.response += chunk;
-          exchange.status = response.statusCode;
-          return end(chunk, ...args);
-        };
+    vendor.server = createServer(serverTls, async (request, response) => {
+      try {
+        if (coverage) {
+          const exchange = { method: request.method, path: request.url, request: '', response: '', status: 0 };
+          vendor.exchanges.push(exchange);
+          request.on('data', chunk => { exchange.request += chunk; });
+          const write = response.write.bind(response);
+          response.write = (chunk, ...args) => { exchange.response += chunk; return write(chunk, ...args); };
+          const end = response.end.bind(response);
+          response.end = (chunk, ...args) => {
+            if (chunk !== undefined && typeof chunk !== 'function') exchange.response += chunk;
+            exchange.status = response.statusCode;
+            return end(chunk, ...args);
+          };
+        }
+        vendor.requests.push({ method: request.method, path: request.url, host: request.headers.host, key: request.headers['x-api-key'] });
+        response.setHeader('Content-Type', 'application/json');
+        const body = await vendor.respond(request, response);
+        if (body !== undefined) response.end(JSON.stringify(body));
+      } catch (error) {
+        vendor.failure ??= { error };
+        response.destroy();
       }
-      vendor.requests.push({ method: request.method, path: request.url, host: request.headers.host, key: request.headers['x-api-key'] });
-      response.setHeader('Content-Type', 'application/json');
-      const body = vendor.respond(request, response);
-      if (body !== undefined) response.end(JSON.stringify(body));
     });
     vendor.server.listen(0, '127.0.0.1');
     await once(vendor.server, 'listening');
     vendor.port = vendor.server.address().port;
-    return vendor;
   };
   const tls = name => ({ trustedCertificatePem: cert(name), peerFingerprintSha256: fingerprint(name), connectAddress: '127.0.0.1' });
+  const trustedTls = tls('valid');
+  const serverTls = { key: readFileSync(join(home, 'valid.key')), cert: trustedTls.trustedCertificatePem };
   const perVersion = (name, run) => ['10.6.109', '11.0.97'].map(version => [`${name}-${version}`, h => run(h, [version])]);
   const writeSuites = writeTask ? [
     ...(writeTask === 'all' ? [['bodyless', async h => (await import('./bodyless.ts')).verifyBodyless(h)]] : []),
@@ -231,6 +238,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
     ['policies', h => { h.configure({ lab: h.trusted }); return verifyPolicies(h); }],
     ...writeSuites,
   ] : [];
+  const vendors = [primary];
   const fixture = async name => {
     const directory = join(temporary, `suite-${name}`);
     const user = join(directory, 'user');
@@ -238,26 +246,26 @@ Set-Acl -LiteralPath $p -AclObject $acl
     mkdirSync(user, { recursive: true });
     mkdirSync(suiteHome, { mode: 0o700 });
     const suiteConfig = join(suiteHome, 'config with spaces.json');
-    const vendor = await listen({ exchanges: [], previews: new Map(), requests: [], respond: () => undefined });
+    const vendor = { exchanges: [], previews: new Map(), requests: [], respond: () => undefined };
+    vendors.push(vendor);
+    await listen(vendor);
     const run = client(suiteHome, suiteConfig, vendor, { HOME: user, USERPROFILE: user, APPDATA: user, LOCALAPPDATA: user,
       XDG_CONFIG_HOME: user, XDG_STATE_HOME: user });
-    const suiteConfigure = configurer(suiteConfig);
-    suiteConfigure();
     return { vendor, harness: {
       cli: (args, code = 0, overrides = {}) => run(args, code, { ...keys, ...overrides }, false),
-      configure: suiteConfigure, trusted: { origin: `https://localhost:${vendor.port}`, apiKey: { env: 'SYNTHETIC_KEY' }, tls: tls('valid') },
+      configure: configurer(suiteConfig), trusted: { origin: `https://localhost:${vendor.port}`, apiKey: { env: 'SYNTHETIC_KEY' }, tls: trustedTls },
       home: suiteHome, config: suiteConfig, port: vendor.port, syntheticKey, installed, task: writeTask,
       seed: handler => { vendor.requests = []; vendor.respond = handler; }, requests: () => vendor.requests,
     } };
   };
-  await listen(primary);
   const fixtures = [];
   try {
+    await listen(primary);
     for (const [name] of suites) fixtures.push(await fixture(name));
     const port = primary.port;
     guardEgress([port, ...fixtures.map(({ vendor }) => vendor.port)], () => appendFileSync(env.UNIFI_AXI_TEST_NETWORK_LOG, 'network-attempt\n'));
     const origin = `https://localhost:${port}`;
-    const trusted = { origin, apiKey: { env: 'SYNTHETIC_KEY' }, tls: tls('valid') };
+    const trusted = { origin, apiKey: { env: 'SYNTHETIC_KEY' }, tls: trustedTls };
     configure({ tls: trusted });
     const information = await cli(['info'], 0, keys, false);
     assert.equal(information.information.applicationVersion, '11.0.97');
@@ -293,12 +301,17 @@ Set-Acl -LiteralPath $p -AclObject $acl
       configure({ invalid: { ...trusted, tls: overrides } });
       assert.equal((await status([], keys, 1)).error.code, 'CONFIG_INVALID');
     }
-    const settled = await Promise.allSettled(suites.map(([, run], index) => run(fixtures[index].harness)));
-    const failures = settled.filter(result => result.status === 'rejected').map(result => result.reason);
+    const settled = await Promise.allSettled(suites.map(async ([, run], index) => run(fixtures[index].harness)));
+    const failures = settled.flatMap((result, index) => {
+      const { failure } = fixtures[index].vendor;
+      if (failure) return [failure.error];
+      return result.status === 'rejected' ? [result.reason] : [];
+    });
     if (failures.length) throw failures.length === 1 ? failures[0] : new AggregateError(failures, `${failures.length} journey suites failed`);
     for (const result of settled) inventoryRows.push(...result.value);
   } finally {
-    for (const { server } of [primary, ...fixtures.map(({ vendor }) => vendor)]) {
+    for (const { server } of vendors) {
+      if (!server) continue;
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
     }

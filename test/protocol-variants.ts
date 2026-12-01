@@ -44,7 +44,7 @@ export async function verifyProtocolVariants(h: Harness, versions: readonly stri
       const neighbour = { ...firewallRecord(version), id: neighbourId, index: 1, name: 'Untouched neighbour' };
       let state: Row[] = [neighbour, record];
       const sent: { method: string; path: string; body: Row }[] = [];
-      h.seed((request, response) => {
+      h.seed(async (request, response) => {
         assert.equal(request.headers['x-api-key'], h.syntheticKey);
         const url = new URL(request.url!, h.trusted.origin);
         if (url.pathname.endsWith('/info')) return { applicationVersion: version };
@@ -54,15 +54,13 @@ export async function verifyProtocolVariants(h: Harness, versions: readonly stri
           return state.find(row => row.id === id);
         }
         let bytes = '';
-        request.on('data', chunk => { bytes += chunk; });
-        request.on('end', () => {
-          const received = JSON.parse(bytes) as Row;
-          sent.push({ method: request.method!, path: request.url!, body: received });
-          const updated = { ...record, ...received, ipProtocolScope: body.ipProtocolScope };
-          state = [neighbour, updated];
-          response.statusCode = request.method === 'POST' ? 201 : 200;
-          response.end(JSON.stringify(updated));
-        });
+        for await (const chunk of request) bytes += chunk;
+        const received = JSON.parse(bytes) as Row;
+        sent.push({ method: request.method!, path: request.url!, body: received });
+        const updated = { ...record, ...received, ipProtocolScope: body.ipProtocolScope };
+        state = [neighbour, updated];
+        response.statusCode = request.method === 'POST' ? 201 : 200;
+        response.end(JSON.stringify(updated));
       });
       assert.deepEqual((await run(['firewall', 'policy', 'list']) as unknown as { firewallPolicies: Row[] }).firewallPolicies, state);
       assert.deepEqual((await run(['firewall', 'policy', 'show', '--firewall-policy-id', id]) as unknown as { firewallPolicy: Row }).firewallPolicy, record);

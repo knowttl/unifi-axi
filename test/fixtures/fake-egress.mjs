@@ -3,7 +3,6 @@ import dgram from 'node:dgram';
 import { syncBuiltinESMExports } from 'node:module';
 
 // Install at the socket boundary in the host, client and packaged child.
-// Only the two task-owned loopback listeners are reachable, including after redirects.
 export function guardEgress(ports, denied) {
   const connect = Socket.prototype.connect;
   Socket.prototype.connect = function (...args) {

@@ -6,8 +6,8 @@ import type { Harness } from './writes.ts';
 import { aclBodies, firewallBody, firewallRecord, firewallVariants, id, neighbourId, otherSite, site, type Row } from './policy-fixtures.ts';
 import { dnsBodies, trafficBodies, dnsTrafficCases } from './dns-traffic-fixtures.ts';
 
-export async function verifyPolicyWrites(h: Harness, versions: readonly string[]) {
-  if (process.platform === 'win32') return [{ status: 'pending-native-windows', task: h.task }];
+export async function verifyPolicyWrites(h: Harness, versions: readonly string[], shard: { index: number; count: number }) {
+  if (process.platform === 'win32') return shard.index === 0 ? [{ status: 'pending-native-windows', task: h.task }] : [];
   const bodyFile = join(h.home, 'policy-body.json');
   const guard = fileURLToPath(new URL('./fixtures/write-guard.ts', import.meta.url));
   const env = { NODE_OPTIONS: `--import=${guard}`, UNIFI_AXI_TEST_PORT: String(h.port), UNIFI_AXI_WRITE_LOG: join(h.home, 'policy-journal') };
@@ -17,7 +17,7 @@ export async function verifyPolicyWrites(h: Harness, versions: readonly string[]
     [...command, '--execute', '--confirm', confirmation, '--request-id', requestId];
   const rows: Row[] = [];
   for (const version of versions) {
-    for (const family of [
+    for (const [familyIndex, family] of [
       { task: 'B4.2', command: 'firewall policy', path: 'firewall/policies', flag: 'firewall-policy-id',
         bodies: firewallVariants(version), grants: ['createFirewallPolicy', 'updateFirewallPolicy', 'patchFirewallPolicy', 'deleteFirewallPolicy', 'updateFirewallPolicyOrdering'] },
       { task: 'B4.3', command: 'firewall zone', path: 'firewall/zones', flag: 'firewall-zone-id',
@@ -29,7 +29,8 @@ export async function verifyPolicyWrites(h: Harness, versions: readonly string[]
         grants: ['createDnsPolicy', 'updateDnsPolicy', 'deleteDnsPolicy'] },
       { task: 'B4.6', command: 'traffic-list', path: 'traffic-matching-lists', flag: 'traffic-matching-list-id', bodies: trafficBodies,
         grants: ['createTrafficMatchingList', 'updateTrafficMatchingList', 'deleteTrafficMatchingList'] },
-    ]) {
+    ].entries()) {
+      if (familyIndex % shard.count !== shard.index) continue;
       if (h.task !== 'all' && h.task !== family.task) continue;
       const base = `/proxy/network/integration/v1/sites/${site}/${family.path}`;
       const neighbour = { ...(family.task === 'B4.2' ? firewallRecord(version) : family.bodies[0]),

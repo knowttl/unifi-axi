@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, mkdirSync, existsSync, rmSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decode } from '@toon-format/toon';
@@ -55,6 +55,25 @@ function command(bin, args, options = {}) {
   return result;
 }
 
+async function pool(items, run, width = availableParallelism()) {
+  const results = new Array(items.length);
+  let next = 0;
+  let failure;
+  const workers = Array.from({ length: Math.min(width, items.length) }, async () => {
+    while (failure === undefined && next < items.length) {
+      const index = next++;
+      try {
+        results[index] = await run(items[index]);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  });
+  await Promise.all(workers);
+  if (failure) throw failure.error;
+  return results;
+}
+
 function sha(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -94,10 +113,12 @@ try {
   assert.equal(readFileSync(networkLog, 'utf8'), 'network-attempt\n');
   rmSync(networkLog);
 
-  function cli(args, status = 0, extraEnv = {}, guarded = true) {
-    const result = spawnSync(process.execPath, [...(guarded ? ['--import', guard] : []), executable, ...args], {
-      cwd: user, env: { ...env, ...extraEnv }, encoding: 'utf8', timeout: 10_000,
-    });
+  const compileCache = join(temporary, 'compile-cache');
+  const spawnOptions = (args, extraEnv, guarded) => [process.execPath, [...(guarded ? ['--import', guard] : []), executable, ...args], {
+    cwd: user, env: { ...env, NODE_COMPILE_CACHE: compileCache, ...extraEnv }, encoding: 'utf8', timeout: 10_000,
+  }];
+
+  function accept(args, status, result) {
     assert.ifError(result.error);
     assert.equal(result.signal, null);
     assert.equal(result.status, status, `${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
@@ -106,30 +127,46 @@ try {
     return result.stdout;
   }
 
+  function cli(args, status = 0, extraEnv = {}, guarded = true) {
+    return accept(args, status, spawnSync(...spawnOptions(args, extraEnv, guarded)));
+  }
+
+  async function cliAsync(args, status = 0, extraEnv = {}) {
+    const [file, argv, options] = spawnOptions(args, extraEnv, true);
+    const child = spawn(file, argv, { cwd: options.cwd, env: options.env, timeout: options.timeout, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8').on('data', value => { stdout += value; });
+    child.stderr.setEncoding('utf8').on('data', value => { stderr += value; });
+    const [error, [code, signal]] = await new Promise(resolve => {
+      child.once('error', failure => resolve([failure, [null, null]]));
+      child.once('close', (...closed) => resolve([undefined, closed]));
+    });
+    return accept(args, status, { error, status: code, signal, stdout, stderr });
+  }
+
   const discovery = decode(cli(['commands']));
   assert.equal(discovery.count, 73);
   assert.deepEqual(discovery.commands, expected.map(({ id, command, effect }) => ({ id, command, effect, status: expectedStatus(command) })));
   const top = decode(cli(['--help']));
   assert.deepEqual(top.examples, ['unifi-axi commands', 'unifi-axi info --help', 'unifi-axi auth status']);
   assert.deepEqual(top.commands.filter(entry => entry.command === 'info'), [{ command: 'info', status: 'implemented' }]);
-  const rows = [];
-  for (const operation of expected) {
+  const rows = await pool(expected, async operation => {
     const words = operation.command.split(' ');
-    const help = decode(cli([...words, '--help']));
+    const help = decode(await cliAsync([...words, '--help']));
     assert.equal(help.command, operation.command);
     assert.equal(help.effect, operation.effect);
     assert.equal(help.method, operation.method);
     assert.equal(help.path, operation.path);
     assert.equal(help.status, expectedStatus(operation.command));
     assert.deepEqual(help.examples[0], `unifi-axi ${operation.command} --help`);
-    const unfinished = decode(cli(words, detail.includes(operation.command) ? 2 : 1, { UNIFI_AXI_ORIGIN: 'https://127.0.0.1:9' }));
+    const unfinished = decode(await cliAsync(words, detail.includes(operation.command) ? 2 : 1, { UNIFI_AXI_ORIGIN: 'https://127.0.0.1:9' }));
     assert.equal(unfinished.error.code, detail.includes(operation.command) ? 'INVALID_ARGUMENT' : expectedStatus(operation.command) === 'implemented' ? 'CONFIG_INVALID' : 'NOT_IMPLEMENTED');
-    const unknown = decode(cli([...words, '--misspelled'], 2, { UNIFI_AXI_ORIGIN: 'https://127.0.0.1:9' }));
+    const unknown = decode(await cliAsync([...words, '--misspelled'], 2, { UNIFI_AXI_ORIGIN: 'https://127.0.0.1:9' }));
     assert.equal(unknown.error.code, 'UNKNOWN_FLAG');
     assert.equal(unknown.help[0].includes('--help'), true);
-    rows.push({ task: 'B1.1', acceptance: 'STEP-B1.1', operation: operation.id,
-      version: ['10.6.109', '11.0.97'], variant: null, direction: 'static-discovery', status: 'passed' });
-  }
+    return { task: 'B1.1', acceptance: 'STEP-B1.1', operation: operation.id,
+      version: ['10.6.109', '11.0.97'], variant: null, direction: 'static-discovery', status: 'passed' };
+  });
   for (const entry of top.commands.filter(entry => !expected.some(operation => operation.command === entry.command))) {
     const words = entry.command.split(' ');
     const help = decode(cli([...words, '--help']));
@@ -204,7 +241,7 @@ try {
       command(process.execPath, ['-e', 'console.log(1)'], { cwd: user, env });
       floor.push(performance.now() - start);
       start = performance.now();
-      assert.equal(cli([flag], 0, {}, false), `${sourcePackage.version}\n`);
+      assert.equal(cli([flag], 0, { NODE_COMPILE_CACHE: undefined }, false), `${sourcePackage.version}\n`);
       version.push(performance.now() - start);
     }
     timings[flag] = { floorMedianMs: median(floor), versionMedianMs: median(version), ratio: median(version) / median(floor) };

@@ -219,17 +219,18 @@ Set-Acl -LiteralPath $p -AclObject $acl
   const tls = name => ({ trustedCertificatePem: cert(name), peerFingerprintSha256: fingerprint(name), connectAddress: '127.0.0.1' });
   const trustedTls = tls('valid');
   const serverTls = { key: readFileSync(join(home, 'valid.key')), cert: trustedTls.trustedCertificatePem };
-  const perVersion = (name, run) => ['10.6.109', '11.0.97'].map(version => [`${name}-${version}`, h => run(h, [version])]);
+  const perVersion = (name, run, shards = 1) => ['10.6.109', '11.0.97'].flatMap(version => Array.from({ length: shards }, (_, index) =>
+    [shards === 1 ? `${name}-${version}` : `${name}-${version}-${index}`, h => run(h, [version], { index, count: shards })]));
   const writeSuites = writeTask ? [
     ...(writeTask === 'all' ? [['bodyless', async h => (await import('./bodyless.ts')).verifyBodyless(h)]] : []),
     ...(writeTask === 'all' || writeTask.startsWith('B3.') || ['B4.0', 'B4.1'].includes(writeTask) ? [['writes', async h =>
       (await import('./writes.ts')).verifyWrites({ ...h, task: writeTask === 'all' || writeTask.startsWith('B4.') ? 'B3.3' : writeTask })]] : []),
-    ...(writeTask === 'all' || ['B4.0', 'B4.1'].includes(writeTask) ? [['b4', async h =>
-      (await import('./b4.ts')).verifyB4({ ...h, task: writeTask === 'all' ? 'B4.1' : writeTask })]] : []),
-    ...(writeTask === 'all' || ['B4.2', 'B4.3', 'B4.4', 'B4.5', 'B4.6'].includes(writeTask) ? perVersion('policy-writes', async (h, versions) => (await import('./policy-writes.ts')).verifyPolicyWrites(h, versions)) : []),
+    ...(writeTask === 'all' || ['B4.0', 'B4.1'].includes(writeTask) ? perVersion('b4', async (h, versions) =>
+      (await import('./b4.ts')).verifyB4({ ...h, task: writeTask === 'all' ? 'B4.1' : writeTask }, versions)) : []),
+    ...(writeTask === 'all' || ['B4.2', 'B4.3', 'B4.4', 'B4.5', 'B4.6'].includes(writeTask) ? perVersion('policy-writes', async (h, versions, shard) => (await import('./policy-writes.ts')).verifyPolicyWrites(h, versions, shard), 5) : []),
     ...(writeTask === 'all' || ['B4.9', 'B4.10'].includes(writeTask) ? [['guest-devices', async h => (await import('./guest-devices.ts')).verifyGuestDevices(h)]] : []),
-    ...(writeTask === 'all' || ['B4.7', 'B4.8'].includes(writeTask) ? perVersion('wifi-vouchers', async (h, versions) => (await import('./wifi-vouchers.ts')).verifyWifiVouchers(h, versions)) : []),
-    ...(writeTask === 'all' ? perVersion('protocol-variants', async (h, versions) => { await (await import('./protocol-variants.ts')).verifyProtocolVariants(h, versions); return []; }) : []),
+    ...(writeTask === 'all' || ['B4.7', 'B4.8'].includes(writeTask) ? perVersion('wifi-vouchers', async (h, versions, shard) => (await import('./wifi-vouchers.ts')).verifyWifiVouchers(h, versions, shard), 2) : []),
+    ...(writeTask === 'all' ? perVersion('protocol-variants', async (h, versions, shard) => { await (await import('./protocol-variants.ts')).verifyProtocolVariants(h, versions, shard); return []; }, 4) : []),
   ] : [];
   const suites = journey ? [
     ['application', async h => { await verifyApplication(h); return []; }],

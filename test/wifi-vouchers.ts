@@ -64,7 +64,7 @@ export const wifiVariants = ['STANDARD', 'IOT_OPTIMIZED'].flatMap(type => securi
       dtimPeriodByFrequencyGHzOverride: { '2.4': 3, '5': 2, '6': 1 }, handoffSuggestionsConfiguration: { band5GHzRssiThreshold: -70, band6GHzRssiThreshold: -80 } };
   })));
 
-export async function verifyWifiVouchers(h: Harness, versions: readonly string[]) {
+export async function verifyWifiVouchers(h: Harness, versions: readonly string[], shard: { index: number; count: number }) {
   const rows: Row[] = [];
   const guard = fileURLToPath(new URL('./fixtures/write-guard.ts', import.meta.url));
   const env = { NODE_OPTIONS: `--import=${guard}`, UNIFI_AXI_TEST_PORT: String(h.port), UNIFI_AXI_WRITE_LOG: join(h.home, 'wifi-voucher-journal') };
@@ -75,7 +75,8 @@ export async function verifyWifiVouchers(h: Harness, versions: readonly string[]
   const execute = (args: string[], confirmation: string, requestId: string) => [...args, '--execute', '--confirm', confirmation, '--request-id', requestId];
   h.configure({ lab: profile });
   for (const version of versions) {
-    for (const family of ['wifi', 'voucher'] as const) {
+    for (const [familyIndex, family] of (['wifi', 'voucher'] as const).entries()) {
+      if (familyIndex % shard.count !== shard.index) continue;
       if (family === 'voucher' && h.task === 'B4.7') continue;
       if (process.platform === 'win32') { rows.push({ task: h.task, status: 'pending-native-windows' }); continue; }
       const prefix = family === 'wifi' ? ['wifi', 'broadcast'] : ['hotspot', 'voucher'];

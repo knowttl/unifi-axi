@@ -55,7 +55,7 @@ const wifi = { id, name: 'Synthetic Wi-Fi', type: 'STANDARD', metadata, enabled:
   securityConfiguration: { type: 'WPA2_PERSONAL', passphrase: 'WIFI-CANARY-48291',
     presharedKeys: [{ passphrase: 'PPSK-CANARY-48291', network: { type: 'SPECIFIC', networkId: other } }] } };
 
-export async function verifyB4(h: Harness) {
+export async function verifyB4(h: Harness, versions: readonly string[]) {
   const rows: Record<string, unknown>[] = [];
   const env = { UNIFI_AXI_WRITE_LOG: join(h.home, 'b4-journal') };
   const run = (args: string[], code = 0, overrides: Record<string, string> = {}) => h.cli(args, code, { ...env, ...overrides });
@@ -63,7 +63,7 @@ export async function verifyB4(h: Harness) {
     operations: ['deleteNetwork', ...['createNetwork', 'updateNetwork'].flatMap(op => [op, ...['UNMANAGED', 'SWITCH', 'GATEWAY'].map(tag => `${op}:${tag}`)])] } };
   const exportProfile = { ...profile, allowSecretExport: true };
   h.configure({ lab: exportProfile });
-  for (const version of ['10.6.109', '11.0.97']) {
+  for (const version of versions) {
     for (const [operation, words, resource] of [
       ['OP-044', ['hotspot', 'voucher', 'list'], 'voucher'],
       ['OP-047', ['hotspot', 'voucher', 'show', '--voucher-id', id], 'voucher'],

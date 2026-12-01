@@ -127,8 +127,8 @@ export class VariantCoverage {
     if (!result || result.error) return;
     const operation = catalogue.find(operation => operation.command.split(' ').every((word, index) => args[index] === word));
     if (!operation) return;
-    const version = exchanges.map(exchange => object(json(exchange.response))?.applicationVersion)
-      .find(value => typeof value === 'string');
+    const replies = exchanges.map(exchange => ({ exchange, response: json(exchange.response) }));
+    const version = replies.map(({ response }) => object(response)?.applicationVersion).find(value => typeof value === 'string');
     if (typeof version !== 'string') return;
     const preview = object(result.preview);
     const previewKey = `${operation.id}:${version}`;
@@ -136,20 +136,35 @@ export class VariantCoverage {
     const write = object(result.write);
     if (write && write.outcome !== (['OP-016', 'OP-022', 'OP-023'].includes(operation.id) ? 'accepted' : 'verified')) return;
     const path = new RegExp(`^/proxy/network/integration${operation.path.replace(/\{[^}]+\}/g, '[^/]+')}$`);
-    const matching = exchanges.filter(exchange => exchange.method === operation.method && path.test(new URL(exchange.path, 'https://synthetic.invalid').pathname));
-    if ((operation.effect === 'read' || write) && matching.some(exchange => exchange.status >= 200 && exchange.status < 300)) {
+    const published = write ? previews.get(previewKey) : result[names[operation.id]!];
+    const matching = replies.flatMap(({ exchange, response }) => {
+      if (exchange.method !== operation.method) return [];
+      const url = new URL(exchange.path, 'https://synthetic.invalid');
+      if (!path.test(url.pathname)) return [];
+      const metadata = object(response);
+      const page = !write && metadata && Array.isArray(metadata.data) ? { metadata, data: metadata.data } : undefined;
+      let publishedPage;
+      if (page && Array.isArray(published)) {
+        const start = Number(url.searchParams.get('offset') ?? 0) - Number(result.offset ?? 0);
+        publishedPage = { ...page.metadata, data: published.slice(start, start + page.data.length) };
+      }
+      return [{ exchange, request: json(exchange.request), response, page, publishedPage }];
+    });
+    if ((operation.effect === 'read' || write) && matching.some(({ exchange }) => exchange.status >= 200 && exchange.status < 300)) {
       this.successfulOperations.add(`${version}:${operation.id}`);
     }
     const receipt = object(result.receipt);
     const exportDelivered = ['OP-044', 'OP-069'].includes(operation.id) && receipt?.operation === operation.id &&
-      receipt.delivered === true && typeof receipt.path === 'string' && args.some((arg, index) =>
-        (arg === '--secret-output' && args[index + 1] === receipt.path) || arg === `--secret-output=${receipt.path}`);
+      receipt.delivered === true && typeof receipt.path === 'string' &&
+      args.some((arg, index) => arg === '--secret-output' && args[index + 1] === receipt.path);
+    const pages = matching.flatMap(({ page }) => page ? [page] : []);
+    let records: Value[] | undefined;
     entries: for (const entry of this.entries.filter(entry => entry.operation === operation.id && entry.version === version)) {
       const { variant, position } = entry;
       if (position.direction === 'parameter') continue;
-      for (const exchange of matching) {
+      for (const { exchange, request, response, page, publishedPage } of matching) {
         if (position.direction === 'response' && exchange.status !== position.status) continue;
-        const wire = json(position.direction === 'request' ? exchange.request : exchange.response);
+        const wire = position.direction === 'request' ? request : response;
         if (variant.kind === 'bodyless_success') {
           if (write && exchange.status === 200 && exchange.response === '') {
             assert.equal(write.operation, operation.id);
@@ -159,13 +174,9 @@ export class VariantCoverage {
           continue;
         }
         if (write && position.direction === 'response') assert.equal(write.operation, operation.id);
-        let published = write ? previews.get(previewKey) : result[names[operation.id]!];
-        const page = object(wire);
-        if (!write && Array.isArray(page?.data)) {
+        if (page) {
           if (published === undefined && exportDelivered) continue;
-          assert.ok(Array.isArray(published), `${operation.command} must publish a records array`);
-          const start = Number(new URL(exchange.path, 'https://synthetic.invalid').searchParams.get('offset') ?? 0) - Number(result.offset ?? 0);
-          published = { ...page, data: published.slice(start, start + page.data.length) };
+          assert.ok(publishedPage, `${operation.command} must publish a records array`);
         }
         for (const witness of witnesses(wire, parts(position.pointer))) {
           if (!position.conditions.every(condition => {
@@ -181,17 +192,16 @@ export class VariantCoverage {
           const record = object(witness.value);
           if (variant.kind === 'schema_root' && (!record || !Object.keys(record).length)) continue;
           if (!write || position.direction === 'request') {
-            const visible = at(published, witness.location);
+            const visible = at(publishedPage ?? published, witness.location);
             const redacted = this.redact(witness.value, operation.id);
             if (visible === undefined) continue;
-            if (variant.kind === 'schema_root' && Array.isArray(page?.data)) {
-              const pages = matching.map(exchange => object(json(exchange.response))).filter(page => Array.isArray(page?.data));
-              const records = pages.flatMap(page => page!.data as Value[]);
-              assert.deepEqual(result[names[operation.id]!], this.redact(records, operation.id));
+            if (variant.kind === 'schema_root' && page) {
+              records ??= pages.flatMap(({ data }) => data.map(record => this.redact(record, operation.id)));
+              assert.deepEqual(published, records);
               assert.equal(result.count, records.length);
-              assert.equal(result.offset, pages[0]?.offset);
-              assert.equal(result.totalCount, page.totalCount);
-              const last = pages.at(-1)!;
+              assert.equal(result.offset, pages[0]?.metadata.offset);
+              assert.equal(result.totalCount, page.metadata.totalCount);
+              const last = pages.at(-1)!.metadata;
               assert.equal(result.complete, Number(last.offset) + Number(last.count) >= Number(last.totalCount));
             } else if (!isDeepStrictEqual(visible, redacted)) continue;
             assert.deepEqual(visible, redacted);

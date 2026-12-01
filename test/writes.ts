@@ -127,7 +127,11 @@ export async function verifyWrites(h: Harness) {
     }
     const confirmation = (await run(create)).preview.confirmation;
     const requestId = `concurrent-${version}`;
-    const outcomes = await Promise.all([run(execute(create, confirmation, requestId), -1), run(execute(create, confirmation, requestId), -1)]);
+    const settled = await Promise.allSettled([run(execute(create, confirmation, requestId), -1), run(execute(create, confirmation, requestId), -1)]);
+    const outcomes = settled.map(result => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
     assert.equal(mutations, 1);
     assert.ok(outcomes.some(result => result.write?.outcome === 'verified'));
     assert.deepEqual(sent, [{ method: 'POST', path: `/proxy/network/integration/v1/sites/${site}/networks`, body }]);

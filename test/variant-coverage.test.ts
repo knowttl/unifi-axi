@@ -119,7 +119,6 @@ for (const [operation, command, path, key, record] of [
     ];
     const args = command.split(' ');
     coverage.observe([...args, '--secret-output', destination], { ...metadata, receipt }, exchanges, new Map());
-    coverage.observe([...args, `--secret-output=${destination}`], { ...metadata, receipt }, exchanges, new Map());
     assert.deepEqual(coverage.rows().filter(row => row.operation === operation && row.version === '10.6.109' && row.status === 'passed'), []);
     assert.throws(() => coverage.observe(args, { ...metadata, [key]: {} }, exchanges, new Map()), /must publish a records array/);
     assert.throws(() => coverage.observe(args, { ...metadata, receipt }, exchanges, new Map()), /must publish a records array/);

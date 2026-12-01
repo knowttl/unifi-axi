@@ -81,9 +81,15 @@ export async function verifyReads({ cli, configure, trusted, seed, requests, ins
 
   const { readJson } = await import(pathToFileURL(join(installed, 'dist/transport.js')));
   const intervals = [];
+  const pair = Promise.withResolvers();
   seed(async (request, response) => {
     const interval = { start: performance.now(), end: Infinity };
     intervals.push(interval);
+    if (intervals.length === 2) pair.resolve(true);
+    if (intervals.length === 1) {
+      assert.equal(await Promise.race([pair.promise, setTimeout(5000, false, { ref: false })]), true,
+        'The second authenticated read arrives while the first is still in flight');
+    }
     // Synthetic server latency keeps competing reads in flight together.
     await setTimeout(30);
     interval.end = performance.now();

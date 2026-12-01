@@ -6,7 +6,7 @@ import type { Harness } from './writes.ts';
 import { aclBodies, firewallBody, firewallRecord, firewallVariants, id, neighbourId, otherSite, site, type Row } from './policy-fixtures.ts';
 import { dnsBodies, trafficBodies, dnsTrafficCases } from './dns-traffic-fixtures.ts';
 
-export async function verifyPolicyWrites(h: Harness) {
+export async function verifyPolicyWrites(h: Harness, versions: readonly string[]) {
   if (process.platform === 'win32') return [{ status: 'pending-native-windows', task: h.task }];
   const bodyFile = join(h.home, 'policy-body.json');
   const guard = fileURLToPath(new URL('./fixtures/write-guard.ts', import.meta.url));
@@ -16,7 +16,7 @@ export async function verifyPolicyWrites(h: Harness) {
   const execute = (command: string[], confirmation: string, requestId = `policy-${++serial}`) =>
     [...command, '--execute', '--confirm', confirmation, '--request-id', requestId];
   const rows: Row[] = [];
-  for (const version of ['10.6.109', '11.0.97']) {
+  for (const version of versions) {
     for (const family of [
       { task: 'B4.2', command: 'firewall policy', path: 'firewall/policies', flag: 'firewall-policy-id',
         bodies: firewallVariants(version), grants: ['createFirewallPolicy', 'updateFirewallPolicy', 'patchFirewallPolicy', 'deleteFirewallPolicy', 'updateFirewallPolicyOrdering'] },

@@ -30,13 +30,13 @@ export function protocolVariants(version: string) {
   return [...selected.values()];
 }
 
-export async function verifyProtocolVariants(h: Harness) {
+export async function verifyProtocolVariants(h: Harness, versions: readonly string[]) {
   const file = join(h.home, 'protocol-variant.json');
   const run = (args: string[]) => h.cli(args, 0, { UNIFI_AXI_WRITE_LOG: join(h.home, 'protocol-variant-journal') });
   const base = `/proxy/network/integration/v1/sites/${site}/firewall/policies`;
   h.configure({ lab: { ...h.trusted, siteId: site, writes: { allowWrites: true,
     operations: ['createFirewallPolicy', 'updateFirewallPolicy', 'patchFirewallPolicy'] } } });
-  for (const version of ['10.6.109', '11.0.97']) {
+  for (const version of versions) {
     for (const [index, { ipVersion, name }] of protocolVariants(version).entries()) {
       const body = { ...firewallBody(version), ipProtocolScope: { ipVersion,
         protocolFilter: { type: 'NAMED_PROTOCOL', matchOpposite: false, protocol: { name } } } };

@@ -63,7 +63,6 @@ export class VariantCoverage {
   private readonly entries: Obligation[] = [];
   private readonly observed = new Set<string>();
   private readonly successfulOperations = new Set<string>();
-  private readonly previews = new Map<string, Value>();
 
   constructor(secret: string, installed: string) {
     this.secret = secret;
@@ -123,7 +122,7 @@ export class VariantCoverage {
     return value;
   }
 
-  observe(args: string[], output: unknown, exchanges: Exchange[]): void {
+  observe(args: string[], output: unknown, exchanges: Exchange[], previews: Map<string, Value>): void {
     const result = object(output);
     if (!result || result.error) return;
     const operation = catalogue.find(operation => operation.command.split(' ').every((word, index) => args[index] === word));
@@ -133,7 +132,7 @@ export class VariantCoverage {
     if (typeof version !== 'string') return;
     const preview = object(result.preview);
     const previewKey = `${operation.id}:${version}`;
-    if (preview) { this.previews.set(previewKey, preview.body!); return; }
+    if (preview) { previews.set(previewKey, preview.body!); return; }
     const write = object(result.write);
     if (write && write.outcome !== (['OP-016', 'OP-022', 'OP-023'].includes(operation.id) ? 'accepted' : 'verified')) return;
     const path = new RegExp(`^/proxy/network/integration${operation.path.replace(/\{[^}]+\}/g, '[^/]+')}$`);
@@ -155,11 +154,11 @@ export class VariantCoverage {
           continue;
         }
         if (write && position.direction === 'response') assert.equal(write.operation, operation.id);
-        let published = write ? this.previews.get(previewKey) : result[names[operation.id]!];
+        let published = write ? previews.get(previewKey) : result[names[operation.id]!];
         const page = object(wire);
         if (!write && Array.isArray(page?.data)) {
           const start = Number(new URL(exchange.path, 'https://synthetic.invalid').searchParams.get('offset') ?? 0) - Number(result.offset ?? 0);
-          published = { ...page, data: (published as Value[]).slice(start, start + page.data.length) };
+          published = Array.isArray(published) ? { ...page, data: published.slice(start, start + page.data.length) } : undefined;
         }
         for (const witness of witnesses(wire, parts(position.pointer))) {
           if (!position.conditions.every(condition => {

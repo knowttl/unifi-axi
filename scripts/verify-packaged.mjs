@@ -84,7 +84,7 @@ try {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
     HOME: user, USERPROFILE: user, APPDATA: user, LOCALAPPDATA: user,
     XDG_CONFIG_HOME: user, XDG_STATE_HOME: user, TMPDIR: temporary, TEMP: temporary, TMP: temporary,
-    UNIFI_AXI_TEST_NETWORK_LOG: networkLog,
+    UNIFI_AXI_TEST_NETWORK_LOG: networkLog, NODE_COMPILE_CACHE: join(temporary, 'compile-cache'),
   };
   assert.equal(command(process.execPath, [pnpmScript, '--dir', prefix, 'exec', 'unifi-axi', '--version'],
     { cwd: user, env }).stdout, `${sourcePackage.version}\n`, 'The installed package-manager launcher must work');

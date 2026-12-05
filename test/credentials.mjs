@@ -61,7 +61,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
     const firstExchange = vendor.exchanges.length;
     const child = spawn(process.execPath, [...(guarded ? ['--import', guard] : []), executable, ...args], {
       cwd: directory, env: { ...env, ...isolation, UNIFI_AXI_CONFIG: configPath,
-        ...(!guarded ? { NODE_OPTIONS: `--import=${new URL('./fixtures/write-guard.ts', import.meta.url).pathname}`, UNIFI_AXI_TEST_PORT: String(vendor.port) } : {}),
+        ...(!guarded ? { NODE_OPTIONS: `--import=${new URL('./fixtures/write-guard.ts', import.meta.url).href}`, UNIFI_AXI_TEST_PORT: String(vendor.port) } : {}),
         ...overrides }, stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 15000,
     });
@@ -222,7 +222,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
   const perVersion = (name, run, shards = 1) => ['10.6.109', '11.0.97'].flatMap(version => Array.from({ length: shards }, (_, index) =>
     [shards === 1 ? `${name}-${version}` : `${name}-${version}-${index}`, h => run(h, [version], { index, count: shards })]));
   const writeSuites = writeTask ? [
-    ...(writeTask === 'all' ? [['bodyless', async h => (await import('./bodyless.ts')).verifyBodyless(h)]] : []),
+    ...(writeTask === 'all' ? [['bodyless', async h => (await import('./bodyless.ts')).verifyBodyless(h, write)]] : []),
     ...(writeTask === 'all' || writeTask.startsWith('B3.') || ['B4.0', 'B4.1'].includes(writeTask) ? [['writes', async h =>
       (await import('./writes.ts')).verifyWrites({ ...h, task: writeTask === 'all' || writeTask.startsWith('B4.') ? 'B3.3' : writeTask })]] : []),
     ...(writeTask === 'all' || ['B4.0', 'B4.1'].includes(writeTask) ? perVersion('b4', async (h, versions) =>

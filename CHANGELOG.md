@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.1.3...unifi-axi-v0.1.4) (2026-12-05)
+
+
+### Performance Improvements
+
+* pool packaged CLI discovery spawns and shard long journey suites ([#64](https://github.com/knowttl/unifi-axi/issues/64)) ([aab4dfc](https://github.com/knowttl/unifi-axi/commit/aab4dfc780cc765e34bd4408d3f7345382db6030))
+
 ## [0.1.3](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.1.2...unifi-axi-v0.1.3) (2026-11-03)
 
 

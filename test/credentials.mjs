@@ -224,7 +224,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
   const writeSuites = writeTask ? [
     ...(writeTask === 'all' ? [['bodyless', async h => (await import('./bodyless.ts')).verifyBodyless(h, write)]] : []),
     ...(writeTask === 'all' || writeTask.startsWith('B3.') || ['B4.0', 'B4.1'].includes(writeTask) ? [['writes', async h =>
-      (await import('./writes.ts')).verifyWrites({ ...h, task: writeTask === 'all' || writeTask.startsWith('B4.') ? 'B3.3' : writeTask })]] : []),
+      (await import('./writes.ts')).verifyWrites({ ...h, task: writeTask === 'all' || writeTask.startsWith('B4.') ? 'B3.3' : writeTask }, write)]] : []),
     ...(writeTask === 'all' || ['B4.0', 'B4.1'].includes(writeTask) ? perVersion('b4', async (h, versions) =>
       (await import('./b4.ts')).verifyB4({ ...h, task: writeTask === 'all' ? 'B4.1' : writeTask }, versions)) : []),
     ...(writeTask === 'all' || ['B4.2', 'B4.3', 'B4.4', 'B4.5', 'B4.6'].includes(writeTask) ? perVersion('policy-writes', async (h, versions, shard) => (await import('./policy-writes.ts')).verifyPolicyWrites(h, versions, shard), 5) : []),
@@ -246,6 +246,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
     const suiteHome = join(directory, 'credentials');
     mkdirSync(user, { recursive: true });
     mkdirSync(suiteHome, { mode: 0o700 });
+    protectWindows(suiteHome);
     const suiteConfig = join(suiteHome, 'config with spaces.json');
     const vendor = { exchanges: [], previews: new Map(), requests: [], respond: () => undefined };
     vendors.push(vendor);

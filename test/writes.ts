@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Profile } from '../src/profiles.js';
 
@@ -34,11 +33,10 @@ const body = { name: 'Created synthetic network', management: 'UNMANAGED', enabl
 const target = { ...body, id, default: false, metadata };
 const neighbour = { ...target, name: 'Untouched neighbour', id: neighbourId, vlanId: 7 };
 
-export async function verifyWrites(h: Harness) {
+export async function verifyWrites(h: Harness, writePrivateFile: (path: string, content: string) => void) {
   const log = join(h.home, 'write-journal');
   const bodyFile = join(h.home, 'network-body.json');
-  const guard = fileURLToPath(new URL('./fixtures/write-guard.ts', import.meta.url));
-  const env = { NODE_OPTIONS: `--import=${guard}`, UNIFI_AXI_TEST_PORT: String(h.port), UNIFI_AXI_WRITE_LOG: log };
+  const env = { UNIFI_AXI_WRITE_LOG: log };
   const run = (args: string[], code = 0, overrides: Record<string, string> = {}) => h.cli(args, code, { ...env, ...overrides });
   const profile: Profile = { ...h.trusted, siteId: site, writes: { allowWrites: true, operations: ['createNetwork', 'createNetwork:UNMANAGED', 'deleteNetwork'] } };
   const create = ['network', 'create', '--body-file', bodyFile];
@@ -56,7 +54,7 @@ export async function verifyWrites(h: Harness) {
   const reset = () => {
     state = [neighbour]; mutations = 0; mode = 'normal'; reads = 0; driftOnRead = 0; changeTargetOnRead = 0; sent.length = 0;
     h.configure({ lab: profile });
-    writeFileSync(bodyFile, JSON.stringify(body), { mode: 0o600 });
+    writePrivateFile(bodyFile, JSON.stringify(body));
     h.seed(async (request, response) => {
       assert.equal(request.headers['x-api-key'], h.syntheticKey);
       const url = new URL(request.url!, h.trusted.origin);

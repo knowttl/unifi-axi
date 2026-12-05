@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Harness } from './writes.ts';
 import { aclBodies, firewallRecord, id, neighbourId, site, type Row } from './policy-fixtures.ts';
@@ -21,7 +20,7 @@ const routes = [
   { operation: 'OP-071', command: 'wifi broadcast delete', path: 'wifi/broadcasts', flag: 'wifi-broadcast-id', grant: 'deleteWifiBroadcast', row: wifi },
 ];
 
-export async function verifyBodyless(h: Harness) {
+export async function verifyBodyless(h: Harness, writePrivateFile: (path: string, content: string) => void) {
   const rows: Row[] = [];
   const bodyFile = join(h.home, 'bodyless-action.json');
   const run = (args: string[], code = 0) => h.cli(args, code, { UNIFI_AXI_WRITE_LOG: join(h.home, 'bodyless-journal') });
@@ -35,7 +34,7 @@ export async function verifyBodyless(h: Harness) {
       const args = [...route.command.split(' '), `--${route.flag}`, id,
         ...(route.operation === 'OP-023' ? ['--port-idx', '3'] : []),
         ...(route.body ? ['--body-file', bodyFile] : [])];
-      if (route.body) writeFileSync(bodyFile, JSON.stringify(route.body), { mode: 0o600 });
+      if (route.body) writePrivateFile(bodyFile, JSON.stringify(route.body));
       for (const mode of ['success', 'http-failure', 'verification-failure']) {
         h.configure({ lab: profile });
         let state: Row[] = [neighbour, target];
@@ -80,6 +79,14 @@ export async function verifyBodyless(h: Harness) {
         assert.deepEqual(sent, [], 'Preview never mutates');
         const requestId = `bodyless-${route.operation}-${version}-${mode}`;
         const execute = [...args, '--execute', '--confirm', confirmation, '--request-id', requestId];
+        if (process.platform === 'win32') {
+          const label = `${route.operation} ${version} ${mode}`;
+          assert.equal((await run(execute, 1)).error?.code, 'WRITE_UNSUPPORTED', label);
+          assert.deepEqual(h.requests().filter(({ method }) => method !== 'GET'), [], `No mutations for ${label}`);
+          rows.push({ task: 'B4.11', acceptance: 'NORM-002', operation: route.operation, version, mode,
+            status: 'pending-native-windows' });
+          continue;
+        }
         const outcome = mode === 'http-failure' ? 'rejected' : mode === 'verification-failure' || route.body ? 'accepted' : 'verified';
         const result = await run(execute, mode === 'http-failure' ? 1 : 0);
         assert.equal(result.write.outcome, outcome, `${route.operation} ${version} ${mode}`);

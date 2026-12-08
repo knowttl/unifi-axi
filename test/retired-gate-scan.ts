@@ -9,7 +9,7 @@ function markdownUnder(root: string, directory: string): string[] {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       if (relative(root, path) !== join('docs', 'design')) found.push(...markdownUnder(root, path));
-    } else if (entry.name.endsWith('.md') && !/^CHANGELOG/i.test(entry.name)) {
+    } else if (/\.(md|markdown)$/i.test(entry.name) && !/^CHANGELOG(\.(md|markdown))?$/i.test(entry.name)) {
       found.push(path);
     }
   }

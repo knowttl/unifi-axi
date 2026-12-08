@@ -1,37 +1,43 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { scanRetiredGate } from './retired-gate-scan.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const gateName = /(?<![.\w/-])no-mistakes(?![\w-])/i;
 
-function markdownUnder(directory: string): string[] {
-  const found: string[] = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (relative(root, path) !== join('docs', 'design')) found.push(...markdownUnder(path));
-    } else if (entry.name.endsWith('.md') && !/^CHANGELOG/i.test(entry.name)) {
-      found.push(path);
+function withTree(files: Record<string, string>, run: (directory: string) => void): void {
+  const directory = mkdtempSync(join(tmpdir(), 'retired-gate-'));
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      mkdirSync(join(directory, name, '..'), { recursive: true });
+      writeFileSync(join(directory, name), content);
     }
+    run(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
-  return found;
 }
 
 test('repo does not describe a retired gate', () => {
-  const files = ['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'README.md']
-    .map(name => join(root, name))
-    .filter(existsSync);
-  const docs = join(root, 'docs');
-  if (existsSync(docs)) files.push(...markdownUnder(docs));
-  const offenders: string[] = [];
-  for (const file of files) {
-    readFileSync(file, 'utf8').split('\n').forEach((line, index) => {
-      if (gateName.test(line)) offenders.push(`${relative(root, file)}:${index + 1}`);
-    });
-  }
-  if (existsSync(join(root, '.no-mistakes.yaml'))) offenders.push('.no-mistakes.yaml');
+  const offenders = scanRetiredGate(root);
   assert.deepEqual(offenders, [], `Retired gate still referenced at: ${offenders.join(', ')}. Describe pnpm check and independent review instead.`);
+});
+
+test('guard scans Markdown files with any extension case', () => {
+  withTree({ 'docs/Notes.MD': 'the no-mistakes gate\n', 'docs/guide.markdown': 'ok\nno-mistakes here\n' }, directory => {
+    assert.deepEqual(scanRetiredGate(directory).sort(), ['docs/Notes.MD:1', 'docs/guide.markdown:2']);
+  });
+});
+
+test('guard skips only changelog files by exact name', () => {
+  withTree({
+    'docs/CHANGELOG.md': 'no-mistakes\n',
+    'docs/changelog-policy.md': 'no-mistakes\n',
+    'docs/design/history.md': 'no-mistakes\n',
+  }, directory => {
+    assert.deepEqual(scanRetiredGate(directory), ['docs/changelog-policy.md:1']);
+  });
 });

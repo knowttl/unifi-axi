@@ -33,12 +33,13 @@
     "prepack": "pnpm build",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.tooling.json && tsc -p test/tsconfig.json",
     "lint": "eslint .",
-    "test": "pnpm verify:package-contract && pnpm verify:packaged -- --task B3.3 && pnpm verify:contracts && node --test test/private-file.mjs test/paging.mjs test/transport.mjs test/variant-coverage.test.ts test/artium-proof.test.ts",
+    "test": "pnpm verify:package-contract && pnpm verify:packaged -- --task B3.3 && pnpm verify:contracts && node --test test/private-file.mjs test/paging.mjs test/transport.mjs test/variant-coverage.test.ts test/artium-proof.test.ts test/retired-gate.test.ts && pnpm verify:artium-opt-in",
     "test:selective": "pnpm check",
-    "check": "pnpm typecheck && pnpm lint && pnpm verify:package-contract && pnpm verify:packaged && pnpm verify:contracts && node --test test/private-file.mjs test/paging.mjs test/transport.mjs test/variant-coverage.test.ts test/artium-proof.test.ts",
+    "check": "pnpm typecheck && pnpm lint && pnpm verify:package-contract && pnpm verify:packaged && pnpm verify:contracts && node --test test/private-file.mjs test/paging.mjs test/transport.mjs test/variant-coverage.test.ts test/artium-proof.test.ts test/retired-gate.test.ts && pnpm verify:artium-opt-in",
     "verify:package-contract": "node test/package-contract.ts",
     "verify:packaged": "node scripts/verify-packaged.mjs",
     "verify:contracts": "pnpm build && node scripts/verify-contracts.mjs",
+    "verify:artium-opt-in": "node scripts/verify-artium-opt-in.mjs",
     "verify:artium": "node scripts/verify-artium.mjs"
   },
   "dependencies": {

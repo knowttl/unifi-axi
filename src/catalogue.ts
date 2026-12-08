@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import commands from './commands.json' with { type: 'json' };
+import contractHashes from './contract-versions.json' with { type: 'json' };
 
 interface Schema {
   type?: string;
@@ -29,7 +30,7 @@ interface Contract {
   paths: Record<string, Record<string, VendorOperation>>;
 }
 
-export const versions = ['10.6.109', '11.0.97'] as const;
+export const versions = Object.keys(contractHashes);
 
 export const writeOperations = new Set(['OP-049', 'OP-050', 'OP-052', 'OP-008', 'OP-010', 'OP-011', 'OP-013',
   'OP-016', 'OP-019', 'OP-020', 'OP-022', 'OP-023',

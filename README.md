@@ -95,7 +95,7 @@ Reading notes:
 - Select a site with `--site <site-id>`, then the profile `siteId`, then the sole discovered site.
   Otherwise the home view reports `SITE_AMBIGUOUS` or `SITE_REQUIRED`.
 - Every live command bootstraps from the actual Network `applicationVersion`.
-  Versions 10.6.109 and 11.0.97 select their matching contract.
+  Versions 10.6.109, 11.0.97 and 11.1.61 select their matching contract.
   An unknown version returns `UNVERIFIED_API_VERSION`.
   A profile `apiContract` of one of those versions permits read-only investigation that stays visibly `unverified`, and never enables writes.
 - `api.writesAvailable` reports whether a network write is authorized on a shipped application version outside Windows.
@@ -227,9 +227,9 @@ Keep all certificate verification enabled, then check the profile with `unifi-ax
 
 ## Limitations
 
-- The catalogue covers the captured 10.6.109 and 11.0.97 contracts.
+- The catalogue covers the shipped 10.6.109, 11.0.97 and 11.1.61 contracts, listed in `src/contract-versions.json`.
   Other versions are read-only and unverified.
-- Known vendor contract conflicts are blocked rather than normalized, for example all 11.0.97 device reads fail with `CONTRACT_CONFLICT` (CF-007), and unknown named firewall protocols are refused.
+- Known vendor contract conflicts are blocked rather than normalized, for example all 11.0.97 and 11.1.61 device reads fail with `CONTRACT_CONFLICT` (CF-007), and unknown named firewall protocols are refused.
   The conflict registry is `src/contract-conflicts.json` and the reviewed resolutions are in `src/normalization-ledger.json`.
 - WAN, VPN and RADIUS changes, UniFi OS backup and restore, firmware upgrades and administrator management are absent from the vendor contracts.
   SSH and undocumented endpoints are excluded.

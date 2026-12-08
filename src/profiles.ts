@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { X509Certificate } from 'node:crypto';
 import { PrivateFiles } from './private-file.js';
 import { Redactor, ToolError } from './security.js';
+import contractHashes from './contract-versions.json' with { type: 'json' };
 
 export type SecretRef = { env: string } | { file: string };
 export interface Profile {
@@ -48,7 +49,7 @@ export function validateProfile(value: unknown, platform = process.platform): Pr
     invalid('apiKey file must be an absolute local path; Windows UNC and device paths are refused.');
   }
   if (data.siteId !== undefined && (typeof data.siteId !== 'string' || !data.siteId)) invalid('siteId must be a nonempty string.');
-  if (data.apiContract !== undefined && (typeof data.apiContract !== 'string' || !['10.6.109', '11.0.97'].includes(data.apiContract))) invalid('Unsupported apiContract.');
+  if (data.apiContract !== undefined && (typeof data.apiContract !== 'string' || !Object.hasOwn(contractHashes, data.apiContract))) invalid('Unsupported apiContract.');
   if (data.allowSecretExport !== undefined && typeof data.allowSecretExport !== 'boolean') invalid('allowSecretExport must be a boolean.');
   if (data.writes !== undefined) {
     const writes = object(data.writes, ['allowWrites', 'operations'], 'writes');

@@ -5,6 +5,7 @@ import { aclBodies, firewallRecord, id, neighbourId, site, type Row } from './po
 import { dnsBodies, trafficBodies } from './dns-traffic-fixtures.ts';
 import { wifi } from './wifi-vouchers.ts';
 import { device } from './guest-devices.ts';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 // These ten routes have a 200 response without content in both retained contracts.
 const routes = [
@@ -24,7 +25,7 @@ export async function verifyBodyless(h: Harness, writePrivateFile: (path: string
   const rows: Row[] = [];
   const bodyFile = join(h.home, 'bodyless-action.json');
   const run = (args: string[], code = 0) => h.cli(args, code, { UNIFI_AXI_WRITE_LOG: join(h.home, 'bodyless-journal') });
-  for (const version of ['10.6.109', '11.0.97', '11.1.61']) {
+  for (const version of Object.keys(contractVersions)) {
     for (const route of routes) {
       const profile = { ...h.trusted, siteId: site, writes: { allowWrites: true,
         operations: [route.grant, ...(route.body ? [`${route.grant}:${route.body.action}`] : [])] } };

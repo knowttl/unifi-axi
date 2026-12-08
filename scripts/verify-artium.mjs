@@ -178,6 +178,7 @@ await runArtiumProof(async guardCallback => {
   const guardSource = pathToFileURL(join(root, 'test/fixtures/fake-egress.mjs')).href;
   writeFileSync(guard, `import { guardEgress } from ${JSON.stringify(guardSource)};
 import {appendFileSync,readFileSync} from 'node:fs';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 guardEgress(${JSON.stringify(ports)},()=>appendFileSync(${JSON.stringify(deniedLog)},'denied\\n'));
 if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unifi-input-consumer.mjs')) {
   const config=JSON.parse(readFileSync(process.env.XDG_CONFIG_HOME+'/unifi-axi/config.json','utf8'));
@@ -246,7 +247,7 @@ if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unif
   report.packageIntegritySha256 = sha(readFileSync(resolve(host, 'tools', packagePath)));
   report.hostLockfileSha256 = sha(readFileSync(join(host, 'tools/pnpm-lock.yaml')));
 
-  for (version of ['10.6.109', '11.0.97', '11.1.61']) {
+  for (version of Object.keys(contractVersions)) {
     for (const [variant, records, paging] of [['observed', [first, second], 'normal'], ['empty', [], 'normal'], ['two-pages', [first, second], 'paged']]) {
       sites = records; mode = paging;
       const information = decode((await cli(['unifi-axi', 'info'])).stdout);
@@ -278,7 +279,7 @@ if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unif
     seed: handler => { inventoryHandler = handler; },
   }));
   inventoryHandler = undefined;
-  record('STEP-B2.2/STEP-B2.3/STEP-B2.4/STEP-B2.5', { versions: ['10.6.109', '11.0.97', '11.1.61'],
+  record('STEP-B2.2/STEP-B2.3/STEP-B2.4/STEP-B2.5', { versions: Object.keys(contractVersions),
     knownLimitation: '11.0.97 device reads remain blocked by CF-007' });
   for (const [bad, words] of [['bad-info', ['info']], ['bad-sites', ['site', 'list']]]) {
     mode = bad;

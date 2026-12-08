@@ -3,6 +3,7 @@ import { writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Profile } from '../src/profiles.js';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 interface Result {
   preview: { confirmation: string; identity: string; body: Record<string, unknown> | null };
@@ -85,7 +86,7 @@ export async function verifyWrites(h: Harness, writePrivateFile: (path: string, 
       response.end(request.method === 'POST' ? JSON.stringify({ ...target, id: id.toUpperCase(), echo: h.syntheticKey }) : '');
     });
   };
-  for (const contractVersion of ['10.6.109', '11.0.97', '11.1.61']) {
+  for (const contractVersion of Object.keys(contractVersions)) {
     version = contractVersion;
     reset();
     const preview = (await run(create)).preview;
@@ -212,9 +213,9 @@ export async function verifyWrites(h: Harness, writePrivateFile: (path: string, 
       reset();
       mode = 'stall';
       const stalled = (await run(create)).preview.confirmation;
-      assert.equal((await run(execute(create, stalled, 'timed-out'), 1)).error.code, 'OUTCOME_UNKNOWN');
+      assert.equal((await run(execute(create, stalled, `timed-out-${version}`), 1)).error.code, 'OUTCOME_UNKNOWN');
       assert.equal(mutations, 1, 'A mutation timeout never triggers a transport retry');
-      assert.equal((await run(['write', 'reconcile', '--request-id', 'timed-out'], 1)).write.outcome, 'unknown');
+      assert.equal((await run(['write', 'reconcile', '--request-id', `timed-out-${version}`], 1)).write.outcome, 'unknown');
       assert.equal(mutations, 1);
     }
     // Both API contracts use the same journal crash-recovery state machine.

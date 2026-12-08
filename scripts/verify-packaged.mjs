@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { decode } from '@toon-format/toon';
 import { verifyCredentials } from '../test/credentials.mjs';
 import { verifyIntegrations } from '../test/integrations.ts';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2).filter(arg => arg !== '--');
@@ -165,7 +166,7 @@ try {
     assert.equal(unknown.error.code, 'UNKNOWN_FLAG');
     assert.equal(unknown.help[0].includes('--help'), true);
     return { task: 'B1.1', acceptance: 'STEP-B1.1', operation: operation.id,
-      version: ['10.6.109', '11.0.97', '11.1.61'], variant: null, direction: 'static-discovery', status: 'passed' };
+      version: Object.keys(contractVersions), variant: null, direction: 'static-discovery', status: 'passed' };
   });
   for (const entry of top.commands.filter(entry => !expected.some(operation => operation.command === entry.command))) {
     const words = entry.command.split(' ');
@@ -216,13 +217,15 @@ try {
     .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
   assert.deepEqual(skillRows, expected.map(({ command, effect }) => [command, effect, expectedStatus(command)]),
     'The generated public skill must describe the agreed command surface');
-  for (const version of ['10.6.109', '11.0.97', '11.1.61']) {
+  for (const version of Object.keys(contractVersions)) {
     const contract = JSON.parse(readFileSync(join(installed, `evidence/sources/network-${version}-openapi.json`), 'utf8'));
     const pairs = Object.entries(contract.paths).flatMap(([path, methods]) => Object.entries(methods)
       .map(([method, value]) => ({ method: method.toUpperCase(), path, vendorOperationId: value.operationId })));
     const byOperation = (a, b) => a.vendorOperationId.localeCompare(b.vendorOperationId);
-    assert.deepEqual(pairs.toSorted(byOperation), expected.map(({ method, path, vendorOperationId }) =>
-      ({ method, path, vendorOperationId })).toSorted(byOperation));
+    const uncatalogued = { '11.1.61': ['getGuest', 'getGuests', 'issuePersonalWifiPassword', 'revokePersonalWifiPassword', 'unauthorizeGuest', 'unauthorizeGuests'] }[version] ?? [];
+    assert.deepEqual(pairs.filter(pair => !uncatalogued.includes(pair.vendorOperationId)).toSorted(byOperation),
+      expected.map(({ method, path, vendorOperationId }) => ({ method, path, vendorOperationId })).toSorted(byOperation));
+    assert.deepEqual(pairs.filter(pair => uncatalogued.includes(pair.vendorOperationId)).map(pair => pair.vendorOperationId).toSorted(), uncatalogued);
     for (const operation of metadata.catalogue) {
       const source = contract.paths[operation.path][operation.method.toLowerCase()];
       const retained = operation.contracts.find(entry => entry.version === version);
@@ -255,7 +258,7 @@ try {
     operation: ['OP-001', 'OP-002'], direction: 'standalone-synthetic', status: 'passed-on-current-platform',
     integrations: ['claude', 'codex', 'opencode'], nativeWindows: 'PENDING', liveCommissioning: 'PENDING' });
   if (args[1] === undefined || ['B1.2a', 'B2.0'].includes(args[1])) rows.push({ task: 'B2.0', acceptance: 'STEP-B2.0',
-    operation: ['OP-001', 'OP-002'], version: ['10.6.109', '11.0.97', '11.1.61'], direction: 'standalone-synthetic', status: 'passed-on-current-platform' });
+    operation: ['OP-001', 'OP-002'], version: Object.keys(contractVersions), direction: 'standalone-synthetic', status: 'passed-on-current-platform' });
   const blockers = rows.filter(row => row.status === 'blocked-by-CF-007' || row.status === 'known-contract-conflict');
   const pending = rows.filter(row => ['pending-native-windows', 'pending-obligation'].includes(row.status));
   const result = blockers.length ? 'blocked' : pending.length ? 'pending' : 'passed-on-current-platform';

@@ -5,6 +5,7 @@ import { ToolError } from './security.js';
 import conflicts from './contract-conflicts.json' with { type: 'json' };
 import ledger from './normalization-ledger.json' with { type: 'json' };
 import { catalogue } from './catalogue.js';
+import hashes from './contract-versions.json' with { type: 'json' };
 
 interface Schema {
   [keyword: string]: unknown;
@@ -233,6 +234,11 @@ export function compileContract(source: unknown, version: string) {
       visit(at(pointer), value, '');
       return errors;
     },
+    declaresField(pointer: string, field: string): boolean {
+      let schema = at(pointer);
+      while (schema.$ref) schema = at(schema.$ref);
+      return Object.hasOwn(schema.properties ?? {}, field);
+    },
     structuralConflicts(pointer: string) {
       const reachable = new Set<string>();
       function visit(schema: Schema, location: string): void {
@@ -254,16 +260,12 @@ export function compileContract(source: unknown, version: string) {
 }
 
 const validators = new Map<string, ReturnType<typeof compileContract>>();
-const hashes: Record<string, string> = {
-  '10.6.109': '2356b910f76c175db9a22ce18070c2c40af02d9843ca67628410a5afbfc5086c',
-  '11.0.97': '0828aa9f017cce92cd035429c7e19c933d0b3387c561aac17c468b4c2ca8be66',
-};
 export function contractValidator(version: string) {
   if (!Object.hasOwn(hashes, version)) throw new ToolError('UNVERIFIED_API_VERSION', 'No validation contract for this version.');
   let validator = validators.get(version);
   if (!validator) {
     const bytes = readFileSync(new URL(`../evidence/sources/network-${version}-openapi.json`, import.meta.url));
-    if (createHash('sha256').update(bytes).digest('hex') !== hashes[version]) throw new Error('Source contract hash mismatch');
+    if (createHash('sha256').update(bytes).digest('hex') !== (hashes as Record<string, string>)[version]) throw new Error('Source contract hash mismatch');
     validator = compileContract(JSON.parse(bytes.toString()), version);
     validators.set(version, validator);
   }
@@ -283,7 +285,7 @@ export function validateResponse(version: string, operationId: string, value: un
   const validator = contractValidator(version);
   const blocked = validator.structuralConflicts(pointer);
   // CF-007 remains a device-family gate until a version-specific PoE resolution is approved.
-  if (version === '11.0.97' && operation.command.startsWith('device ')) {
+  if (operation.command.startsWith('device ')) {
     const poe = contractConflicts(version, 'device').find(row => row.id === 'CF-007' && row.status === 'blocked');
     if (poe && !blocked.includes(poe)) blocked.push(poe);
   }

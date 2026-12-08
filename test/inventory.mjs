@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { networkBodies } from './b4.ts';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 const site = '9361553d-e20d-45b8-a516-6948ab010011';
 const otherSite = '5925a212-9b6e-402b-a675-c658ab010022';
@@ -38,7 +39,7 @@ export async function verifyInventory({ cli, seed }) {
     if (url.pathname.endsWith('/info')) return { applicationVersion: version };
     return handler(url, response);
   });
-  for (version of ['10.6.109', '11.0.97', '11.1.61']) {
+  for (version of Object.keys(contractVersions)) {
     // Preserve the published --full read surface admitted by the host fixture.
     for (const [args, key, expected] of [
       [['info', '--full'], 'information', { applicationVersion: version }],

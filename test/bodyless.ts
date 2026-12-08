@@ -24,7 +24,7 @@ export async function verifyBodyless(h: Harness, writePrivateFile: (path: string
   const rows: Row[] = [];
   const bodyFile = join(h.home, 'bodyless-action.json');
   const run = (args: string[], code = 0) => h.cli(args, code, { UNIFI_AXI_WRITE_LOG: join(h.home, 'bodyless-journal') });
-  for (const version of ['10.6.109', '11.0.97']) {
+  for (const version of ['10.6.109', '11.0.97', '11.1.61']) {
     for (const route of routes) {
       const profile = { ...h.trusted, siteId: site, writes: { allowWrites: true,
         operations: [route.grant, ...(route.body ? [`${route.grant}:${route.body.action}`] : [])] } };
@@ -68,7 +68,7 @@ export async function verifyBodyless(h: Harness, writePrivateFile: (path: string
           response.statusCode = 200;
           response.end();
         });
-        if (version === '11.0.97' && route.path === 'devices') {
+        if (version !== '10.6.109' && route.path === 'devices') {
           assert.equal((await run(args, 1)).error.code, 'CONTRACT_CONFLICT');
           assert.deepEqual(sent, []);
           rows.push({ task: 'B4.11', acceptance: 'NORM-002', operation: route.operation, version,

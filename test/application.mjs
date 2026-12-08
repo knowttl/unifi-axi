@@ -23,7 +23,7 @@ export async function verifyApplication({ cli, configure, trusted, config, seed,
   };
   const profile = { ...trusted, siteId: first.id };
   configure({ lab: profile });
-  for (version of ['10.6.109', '11.0.97']) {
+  for (version of ['10.6.109', '11.0.97', '11.1.61']) {
     for (const args of [['info'], ['doctor'], ['site', 'list'], []]) {
       seed(serve);
       const result = await cli(args);
@@ -145,13 +145,14 @@ export async function verifyApplication({ cli, configure, trusted, config, seed,
   assert.equal(metadata.complete, false);
   assert.equal(requests().every(request => request.method === 'GET'), true);
 
-  version = '99.0.1';
-  for (const args of [['info'], ['doctor'], ['site', 'list'], []]) {
-    seed(serve);
-    const result = await cli(args, 1);
-    assert.equal(result.error.code, 'UNVERIFIED_API_VERSION');
-    assert.deepEqual(result.api, { applicationVersion: version, contract: null, status: 'unverified', writesAvailable: false });
-    assert.equal(requests().length, 1, 'Unknown versions stop after version bootstrap');
+  for (version of ['11.0.98', '11.1.62', '11.2.0', '10.6.110', '99.0.1']) {
+    for (const args of [['info'], ['doctor'], ['site', 'list'], []]) {
+      seed(serve);
+      const result = await cli(args, 1);
+      assert.equal(result.error.code, 'UNVERIFIED_API_VERSION');
+      assert.deepEqual(result.api, { applicationVersion: version, contract: null, status: 'unverified', writesAvailable: false });
+      assert.equal(requests().length, 1, 'Unknown versions stop after version bootstrap');
+    }
   }
   configure({ lab: { ...profile, apiContract: '11.0.97', writes: { allowWrites: true, operations: ['updateNetwork', 'updateNetwork:GATEWAY'] } } });
   const investigated = await cli([]);

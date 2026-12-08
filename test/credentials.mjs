@@ -219,7 +219,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
   const tls = name => ({ trustedCertificatePem: cert(name), peerFingerprintSha256: fingerprint(name), connectAddress: '127.0.0.1' });
   const trustedTls = tls('valid');
   const serverTls = { key: readFileSync(join(home, 'valid.key')), cert: trustedTls.trustedCertificatePem };
-  const perVersion = (name, run, shards = 1) => ['10.6.109', '11.0.97'].flatMap(version => Array.from({ length: shards }, (_, index) =>
+  const perVersion = (name, run, shards = 1) => ['10.6.109', '11.0.97', '11.1.61'].flatMap(version => Array.from({ length: shards }, (_, index) =>
     [shards === 1 ? `${name}-${version}` : `${name}-${version}-${index}`, h => run(h, [version], { index, count: shards })]));
   const writeSuites = writeTask ? [
     ...(writeTask === 'all' ? [['bodyless', async h => (await import('./bodyless.ts')).verifyBodyless(h, write)]] : []),
@@ -326,7 +326,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
     nativeWindows: process.platform === 'win32' ? 'passed' : 'PENDING',
   }));
   if (journey) rows.push({ task: 'B1.2a', acceptance: 'STEP-B1.2a', operation: ['OP-001', 'OP-002'],
-    version: ['10.6.109', '11.0.97'], variant: null, direction: 'standalone-synthetic',
+    version: ['10.6.109', '11.0.97', '11.1.61'], variant: null, direction: 'standalone-synthetic',
     status: 'passed-on-current-platform', nativeWindows: process.platform === 'win32' ? 'passed' : 'PENDING' });
   const operationRows = coverage?.operationRows('10.6.109') ?? [];
   if (coverage && process.platform !== 'win32') {

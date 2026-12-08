@@ -246,7 +246,7 @@ if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unif
   report.packageIntegritySha256 = sha(readFileSync(resolve(host, 'tools', packagePath)));
   report.hostLockfileSha256 = sha(readFileSync(join(host, 'tools/pnpm-lock.yaml')));
 
-  for (version of ['10.6.109', '11.0.97']) {
+  for (version of ['10.6.109', '11.0.97', '11.1.61']) {
     for (const [variant, records, paging] of [['observed', [first, second], 'normal'], ['empty', [], 'normal'], ['two-pages', [first, second], 'paged']]) {
       sites = records; mode = paging;
       const information = decode((await cli(['unifi-axi', 'info'])).stdout);
@@ -278,7 +278,7 @@ if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unif
     seed: handler => { inventoryHandler = handler; },
   }));
   inventoryHandler = undefined;
-  record('STEP-B2.2/STEP-B2.3/STEP-B2.4/STEP-B2.5', { versions: ['10.6.109', '11.0.97'],
+  record('STEP-B2.2/STEP-B2.3/STEP-B2.4/STEP-B2.5', { versions: ['10.6.109', '11.0.97', '11.1.61'],
     knownLimitation: '11.0.97 device reads remain blocked by CF-007' });
   for (const [bad, words] of [['bad-info', ['info']], ['bad-sites', ['site', 'list']]]) {
     mode = bad;

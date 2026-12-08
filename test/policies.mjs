@@ -65,7 +65,7 @@ const wifi = { id, name: 'Lab Wi-Fi', type: 'STANDARD', metadata, enabled: true,
 // Independent synthetic state, exercised through both installed and hosted public clients.
 export async function verifyPolicies({ cli, seed }) {
   const rows = [];
-  for (const version of ['10.6.109', '11.0.97']) {
+  for (const version of ['10.6.109', '11.0.97', '11.1.61']) {
     const serve = handler => seed((request, response) => {
       const url = new URL(request.url, 'https://synthetic.invalid');
       if (url.pathname.endsWith('/info')) return { applicationVersion: version };

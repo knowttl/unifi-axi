@@ -42,7 +42,7 @@ export async function verifyGuestDevices(h: Harness) {
   const env = { NODE_OPTIONS: `--import=${guard}`, UNIFI_AXI_TEST_PORT: String(h.port),
     UNIFI_AXI_WRITE_LOG: join(h.home, 'guest-device-journal') };
   const run = (args: string[], code = 0) => h.cli(args, code, env);
-  for (const version of ['10.6.109', '11.0.97']) {
+  for (const version of ['10.6.109', '11.0.97', '11.1.61']) {
     for (const [index, entry] of cases.entries()) {
       if (h.task === 'B4.9' && entry.operation !== 'OP-016') continue;
       if (process.platform === 'win32') { rows.push({ task: h.task, status: 'pending-native-windows' }); continue; }
@@ -115,7 +115,7 @@ export async function verifyGuestDevices(h: Harness) {
       const execute = (confirmation: string, label: string) => [...args, '--execute', '--confirm', confirmation,
         '--request-id', `${label}-${index}-${version}`];
       if (entry.body) writeFileSync(bodyFile, JSON.stringify(entry.body), { mode: 0o600 });
-      if (version === '11.0.97' && !guest) {
+      if (version !== '10.6.109' && !guest) {
         const initial = structuredClone(state);
         assert.equal((await run(args, 1)).error.code, 'CONTRACT_CONFLICT');
         assert.equal((await run(execute('unavailable', 'conflict'), 1)).error.code, 'CONTRACT_CONFLICT');

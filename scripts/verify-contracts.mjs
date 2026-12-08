@@ -10,7 +10,7 @@ assert.ok(args.length === 0 || (args.length === 2 && args[0] === '--task' && arg
 const canonical = value => value && typeof value === 'object'
   ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const rows = [];
-for (const version of ['10.6.109', '11.0.97']) {
+for (const version of ['10.6.109', '11.0.97', '11.1.61']) {
   const validator = contractValidator(version);
   const policy = fixtures.find(fixture => fixture.version === version && fixture.pointer.endsWith('/Firewall policy'));
   for (const field of ['startDate', 'stopDate']) {
@@ -48,7 +48,7 @@ for (const version of ['10.6.109', '11.0.97']) {
     }
   }
   const radio = '#/components/schemas/Wireless radio overview/properties/frequencyGHz';
-  assert.equal(validator.validate(radio, 0.9).length === 0, version === '11.0.97');
+  assert.equal(validator.validate(radio, 0.9).length === 0, version !== '10.6.109');
   assert.notDeepEqual(validator.validate(radio, '0.9'), []);
   const poe = '#/components/schemas/Port PoE overview/properties/type';
   const poeResolution = ledger.resolutions.find(rule => rule.id === 'CF-001');

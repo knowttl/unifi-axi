@@ -79,7 +79,7 @@ export async function verifyPolicyWrites(h: Harness, versions: readonly string[]
           else if (request.method === 'DELETE') state = state.filter(row => row.id !== id);
           else {
             result = { ...(request.method === 'PATCH' ? state.find(row => row.id === id) : {}),
-              ...(family.task === 'B4.2' && version === '11.0.97' && request.method !== 'PATCH' ? { reportFlowEnabled: true } : {}),
+              ...(family.task === 'B4.2' && version !== '10.6.109' && request.method !== 'PATCH' ? { reportFlowEnabled: true } : {}),
               ...(sent as Row), id, index: 0, metadata: { origin: 'USER_DEFINED' } };
             state = [...state.filter(row => row.id !== id), { ...result, ...retained }];
           }
@@ -94,7 +94,7 @@ export async function verifyPolicyWrites(h: Harness, versions: readonly string[]
           ...(body ? ['--body-file', bodyFile] : [])];
       };
       for (const action of ['create', 'update', ...(family.task === 'B4.2' ? ['patch'] : [])]) {
-        const bodies = action === 'patch' ? [{ loggingEnabled: true, ...(version === '11.0.97' ? { reportFlowEnabled: true } : {}) }] : family.bodies;
+        const bodies = action === 'patch' ? [{ loggingEnabled: true, ...(version !== '10.6.109' ? { reportFlowEnabled: true } : {}) }] : family.bodies;
         for (const [index, body] of bodies.entries()) {
           reset();
           const metadata = { origin: family.task === 'B4.5' ? ['USER_DEFINED', 'SYSTEM_DEFINED', 'ORCHESTRATED'][index % 3]! : 'USER_DEFINED' };
@@ -135,7 +135,7 @@ export async function verifyPolicyWrites(h: Harness, versions: readonly string[]
         assert.equal((await run(execute(args, confirmation), 1)).error.code, 'CONFIRMATION_MISMATCH');
         assert.equal(mutations, 0);
       }
-      if (family.task === 'B4.2' && version === '11.0.97') {
+      if (family.task === 'B4.2' && version !== '10.6.109') {
         reset();
         state = [neighbour];
         retained = { reportFlowEnabled: false };
@@ -171,7 +171,7 @@ export async function verifyPolicyWrites(h: Harness, versions: readonly string[]
       }
       if (family.task === 'B4.2') {
         const original = firewallVariants(version).at(-1)!;
-        for (const field of ['connectionStateFilter', 'ipsecFilter', 'schedule', 'description', ...(version === '11.0.97' ? ['reportFlowEnabled'] : [])]) {
+        for (const field of ['connectionStateFilter', 'ipsecFilter', 'schedule', 'description', ...(version !== '10.6.109' ? ['reportFlowEnabled'] : [])]) {
           const body = { ...original };
           delete body[field];
           replacements.push({ body, retained: { [field]: original[field] } });
@@ -196,7 +196,7 @@ export async function verifyPolicyWrites(h: Harness, versions: readonly string[]
         assert.equal((await run(execute(args, confirmation, requestId))).write.outcome, 'accepted');
         assert.equal(mutations, 1);
         state = [{ ...replacement.body,
-          ...(family.task === 'B4.2' && version === '11.0.97' && !Object.hasOwn(replacement.body, 'reportFlowEnabled') ? { reportFlowEnabled: true } : {}),
+          ...(family.task === 'B4.2' && version !== '10.6.109' && !Object.hasOwn(replacement.body, 'reportFlowEnabled') ? { reportFlowEnabled: true } : {}),
           id, index: 0, metadata: { origin: 'USER_DEFINED' } }, neighbour];
         assert.equal((await run(['write', 'reconcile', '--request-id', requestId])).reconciliation.outcome, 'verified');
         assert.equal(mutations, 1);

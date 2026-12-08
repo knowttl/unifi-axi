@@ -47,7 +47,7 @@ try {
       'catalogue.js', 'reads.js', 'validation.js', 'paging.js', 'commands.json',
       'contract-conflicts.json', 'normalization-ledger.json', 'axi-credential.schema.json',
       'capabilities.json', 'SKILL.md'].map(file => `dist/${file}`),
-    ...['10.6.109', '11.0.97'].map(version => `evidence/sources/network-${version}-openapi.json`),
+    ...['10.6.109', '11.0.97', '11.1.61'].map(version => `evidence/sources/network-${version}-openapi.json`),
   ];
   for (const file of required) assert.ok(files.includes(`package/${file}`), `Missing published file: ${file}`);
   for (const file of files) {

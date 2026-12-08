@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const base = `/proxy/network/integration/v1/sites/${site}/firewall/policies`;
 const scope = { ipVersion: 'IPV4_AND_IPV6', protocolFilter: { type: 'NAMED_PROTOCOL', matchOpposite: false, protocol: { name: 'DCCP' } } };
 
-for (const version of ['10.6.109', '11.0.97']) {
+for (const version of ['10.6.109', '11.0.97', '11.1.61']) {
   test(`generated protocol fixtures satisfy the detail contract on ${version}`, () => {
     const validator = contractValidator(version);
     const pointer = '#/paths/~1v1~1sites~1{siteId}~1firewall~1policies~1{firewallPolicyId}/get/responses/200/content/application~1json/schema';

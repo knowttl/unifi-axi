@@ -7,7 +7,7 @@ export const otherSite = '5925a212-9b6e-402b-a675-c658ab010022';
 export function firewallBody(version: string): Row {
   return { name: 'Synthetic policy', enabled: true, loggingEnabled: false,
     action: { type: 'ALLOW', allowReturnTraffic: false }, source: { zoneId: id }, destination: { zoneId: neighbourId },
-    ipProtocolScope: { ipVersion: 'IPV4_AND_IPV6' }, ...(version === '11.0.97' ? { reportFlowEnabled: false } : {}) };
+    ipProtocolScope: { ipVersion: 'IPV4_AND_IPV6' }, ...(version !== '10.6.109' ? { reportFlowEnabled: false } : {}) };
 }
 
 export function firewallRecord(version: string, body = firewallBody(version)): Row {

@@ -85,7 +85,7 @@ export async function verifyWrites(h: Harness, writePrivateFile: (path: string, 
       response.end(request.method === 'POST' ? JSON.stringify({ ...target, id: id.toUpperCase(), echo: h.syntheticKey }) : '');
     });
   };
-  for (const contractVersion of ['10.6.109', '11.0.97']) {
+  for (const contractVersion of ['10.6.109', '11.0.97', '11.1.61']) {
     version = contractVersion;
     reset();
     const preview = (await run(create)).preview;
@@ -110,9 +110,12 @@ export async function verifyWrites(h: Harness, writePrivateFile: (path: string, 
     h.configure({ lab: profile });
     assert.equal((await run(execute(create, preview.confirmation, `readonly-${version}`), 1, { UNIFI_AXI_READ_ONLY: 'true' })).error.code, 'WRITE_DENIED');
     assert.equal(mutations, 0);
-    version = '99.0.0';
     h.configure({ lab: { ...profile, apiContract: '11.0.97' } });
-    assert.equal((await run(create, 1)).error.code, 'UNVERIFIED_API_VERSION');
+    for (version of ['99.0.0', '11.0.98', '11.1.62', '11.2.0', '10.6.110']) {
+      assert.equal((await run(create, 1)).error.code, 'UNVERIFIED_API_VERSION', `Unshipped ${version} stays read-only`);
+      assert.equal((await run(execute(create, preview.confirmation, `unshipped-${version}`), 1)).error.code, 'UNVERIFIED_API_VERSION');
+    }
+    assert.equal(mutations, 0);
     version = contractVersion;
     reset();
     rows.push({ task: 'B3.1', version, operation: ['OP-049', 'OP-050'], status: 'passed', direction: 'normalized-preview-and-exact-grants' });
@@ -205,7 +208,7 @@ export async function verifyWrites(h: Harness, writePrivateFile: (path: string, 
     const reconciled = await run(['write', 'reconcile', '--request-id', unknownId], 1);
     assert.deepEqual(reconciled.reconciliation, { outcome: 'unknown', readOnly: true });
     assert.equal(mutations, 1, 'An indistinguishable existing network cannot resolve an ambiguous create');
-    if (version === '11.0.97' && h.task === 'B3.3') {
+    if (version !== '10.6.109' && h.task === 'B3.3') {
       reset();
       mode = 'stall';
       const stalled = (await run(create)).preview.confirmation;

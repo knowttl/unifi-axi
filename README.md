@@ -252,11 +252,13 @@ pnpm build
 pnpm check
 ```
 
-`pnpm check` runs strict types, lint, the package-contract check, the packaged verification suite, versioned contract checks and private-file, paging, transport, variant-coverage and Artium proof cleanup tests.
+`pnpm check` runs strict types, lint, the package-contract check, the packaged verification suite, versioned contract checks and private-file, paging, transport, variant-coverage Artium proof cleanup tests and the retired-gate guard.
 `pnpm verify:package-contract` packs and installs offline, checks the published file list, rejects private keys and local build paths, and smoke-tests the installed launcher and exports without an external fixture.
 Both `pnpm test` and `pnpm check` enforce that package contract with outbound network denied.
 `pnpm verify:packaged -- --task <id>` runs the selected checks against the built, packed and installed executable.
 See the [B4.11 regression gate](evidence/B4.11.md) for fixture isolation, combined coverage, acceptance-report semantics and deferred obligations.
+The merge gate runs `pnpm check` and an independent review before merge.
+`pnpm check` also skips or runs the opt-in proof depending on `UNIFI_AXI_ARTIUM_HOST` and `UNIFI_AXI_ARTIUM_OUTPUT`.
 `pnpm verify:artium --host <absolute-reviewed-fixture-path> --output <absolute-external-evidence-directory>` runs the opt-in proof against an external fixture.
 Tests never connect to a real controller or use a real API key.
 `src/commands.json` owns command names and operation IDs, and the build derives the catalogue, capability metadata and skill from the [retained OpenAPI sources](evidence/README.md).

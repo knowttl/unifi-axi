@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { networkBodies } from './b4.ts';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 const site = '9361553d-e20d-45b8-a516-6948ab010011';
 const otherSite = '5925a212-9b6e-402b-a675-c658ab010022';
@@ -38,7 +39,7 @@ export async function verifyInventory({ cli, seed }) {
     if (url.pathname.endsWith('/info')) return { applicationVersion: version };
     return handler(url, response);
   });
-  for (version of ['10.6.109', '11.0.97']) {
+  for (version of Object.keys(contractVersions)) {
     // Preserve the published --full read surface admitted by the host fixture.
     for (const [args, key, expected] of [
       [['info', '--full'], 'information', { applicationVersion: version }],
@@ -51,7 +52,7 @@ export async function verifyInventory({ cli, seed }) {
       assert.deepEqual((await cli(args))[key], expected);
     }
     for (const [command, path, key, first, next] of families) {
-      if (version === '11.0.97' && command.startsWith('device ')) {
+      if (version !== '10.6.109' && command.startsWith('device ')) {
         serve(() => ({ offset: 0, limit: 25, count: 0, totalCount: 0, data: [] }));
         assert.equal((await cli(scoped(command), 1)).error.code, 'CONTRACT_CONFLICT');
         rows.push({ command, version, status: 'known-contract-conflict', conflict: 'CF-007' });
@@ -97,7 +98,7 @@ export async function verifyInventory({ cli, seed }) {
       assert.ok([path, `${path}/statistics/latest`].includes(url.pathname));
       return url.pathname.endsWith('/statistics/latest') ? statistics : details;
     });
-    if (version === '11.0.97') {
+    if (version !== '10.6.109') {
       for (const words of [['device', 'show'], ['device', 'statistics', 'latest']]) {
         assert.equal((await cli([...words, '--site', site, '--device-id', id], 1)).error.code, 'CONTRACT_CONFLICT');
       }

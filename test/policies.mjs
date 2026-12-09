@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { firewallRecord, firewallVariants } from './policy-fixtures.ts';
 import { wifiVariants } from './wifi-vouchers.ts';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 const site = '9361553d-e20d-45b8-a516-6948ab010011';
 const otherSite = '5925a212-9b6e-402b-a675-c658ab010022';
@@ -65,7 +66,7 @@ const wifi = { id, name: 'Lab Wi-Fi', type: 'STANDARD', metadata, enabled: true,
 // Independent synthetic state, exercised through both installed and hosted public clients.
 export async function verifyPolicies({ cli, seed }) {
   const rows = [];
-  for (const version of ['10.6.109', '11.0.97']) {
+  for (const version of Object.keys(contractVersions)) {
     const serve = handler => seed((request, response) => {
       const url = new URL(request.url, 'https://synthetic.invalid');
       if (url.pathname.endsWith('/info')) return { applicationVersion: version };

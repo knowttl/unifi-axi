@@ -12,6 +12,8 @@ import { guardEgress } from '../test/fixtures/fake-egress.mjs';
 import { verifyInventory } from '../test/inventory.mjs';
 import { verifyPolicies } from '../test/policies.mjs';
 import { runArtiumProof } from './artium-proof.ts';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
+import { guardModuleSource } from './artium-guard.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2).filter(arg => arg !== '--');
@@ -176,15 +178,7 @@ await runArtiumProof(async guardCallback => {
   cliEnvironment.ARTIUM_AXI_URL = url;
   const ports = [vendorPort, Number(new URL(url).port)];
   const guardSource = pathToFileURL(join(root, 'test/fixtures/fake-egress.mjs')).href;
-  writeFileSync(guard, `import { guardEgress } from ${JSON.stringify(guardSource)};
-import {appendFileSync,readFileSync} from 'node:fs';
-guardEgress(${JSON.stringify(ports)},()=>appendFileSync(${JSON.stringify(deniedLog)},'denied\\n'));
-if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unifi-input-consumer.mjs')) {
-  const config=JSON.parse(readFileSync(process.env.XDG_CONFIG_HOME+'/unifi-axi/config.json','utf8'));
-  if (config.profiles.artium.apiKey.env !== 'ARTIUM_SECRET_0' || process.env.ARTIUM_SECRET_0 !== ${JSON.stringify(canary)}) throw Error('Wrong SecretRef');
-  appendFileSync(${JSON.stringify(processLog)},JSON.stringify({pid:process.pid,ppid:process.ppid,config:process.env.XDG_CONFIG_HOME+'/unifi-axi/config.json',secretRef:config.profiles.artium.apiKey})+'\\n');
-}
-`, { mode: 0o600 });
+  writeFileSync(guard, guardModuleSource({ guardSource, ports, deniedLog, processLog, canary }), { mode: 0o600 });
   unifiFixtureRuntime.guard = guard;
   guardEgress(ports, () => appendFileSync(deniedLog, 'denied\n'));
   // Negative control: a swallowed denial is still recorded without opening a socket.
@@ -246,7 +240,7 @@ if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unif
   report.packageIntegritySha256 = sha(readFileSync(resolve(host, 'tools', packagePath)));
   report.hostLockfileSha256 = sha(readFileSync(join(host, 'tools/pnpm-lock.yaml')));
 
-  for (version of ['10.6.109', '11.0.97']) {
+  for (version of Object.keys(contractVersions)) {
     for (const [variant, records, paging] of [['observed', [first, second], 'normal'], ['empty', [], 'normal'], ['two-pages', [first, second], 'paged']]) {
       sites = records; mode = paging;
       const information = decode((await cli(['unifi-axi', 'info'])).stdout);
@@ -278,7 +272,7 @@ if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unif
     seed: handler => { inventoryHandler = handler; },
   }));
   inventoryHandler = undefined;
-  record('STEP-B2.2/STEP-B2.3/STEP-B2.4/STEP-B2.5', { versions: ['10.6.109', '11.0.97'],
+  record('STEP-B2.2/STEP-B2.3/STEP-B2.4/STEP-B2.5', { versions: Object.keys(contractVersions),
     knownLimitation: '11.0.97 device reads remain blocked by CF-007' });
   for (const [bad, words] of [['bad-info', ['info']], ['bad-sites', ['site', 'list']]]) {
     mode = bad;

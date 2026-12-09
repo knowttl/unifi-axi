@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 // Independent synthetic records, never derived from catalogue or application output.
 const first = { id: '9361553d-e20d-45b8-a516-6948ab010011', internalReference: 'north', name: 'North lab' };
@@ -23,7 +24,7 @@ export async function verifyApplication({ cli, configure, trusted, config, seed,
   };
   const profile = { ...trusted, siteId: first.id };
   configure({ lab: profile });
-  for (version of ['10.6.109', '11.0.97']) {
+  for (version of Object.keys(contractVersions)) {
     for (const args of [['info'], ['doctor'], ['site', 'list'], []]) {
       seed(serve);
       const result = await cli(args);
@@ -90,7 +91,7 @@ export async function verifyApplication({ cli, configure, trusted, config, seed,
   }
   configure({ lab: { ...profile, apiContract: '10.6.109' } });
   assert.deepEqual((await cli(['info'])).api,
-    { applicationVersion: '11.0.97', contract: '11.0.97', status: 'verified', writesAvailable: false },
+    { applicationVersion: version, contract: version, status: 'verified', writesAvailable: false },
     'Observed known version wins over the profile contract override');
   configure({ lab: trusted });
   seed(serve);
@@ -145,13 +146,14 @@ export async function verifyApplication({ cli, configure, trusted, config, seed,
   assert.equal(metadata.complete, false);
   assert.equal(requests().every(request => request.method === 'GET'), true);
 
-  version = '99.0.1';
-  for (const args of [['info'], ['doctor'], ['site', 'list'], []]) {
-    seed(serve);
-    const result = await cli(args, 1);
-    assert.equal(result.error.code, 'UNVERIFIED_API_VERSION');
-    assert.deepEqual(result.api, { applicationVersion: version, contract: null, status: 'unverified', writesAvailable: false });
-    assert.equal(requests().length, 1, 'Unknown versions stop after version bootstrap');
+  for (version of ['11.0.98', '11.1.62', '11.2.0', '10.6.110', '99.0.1']) {
+    for (const args of [['info'], ['doctor'], ['site', 'list'], []]) {
+      seed(serve);
+      const result = await cli(args, 1);
+      assert.equal(result.error.code, 'UNVERIFIED_API_VERSION');
+      assert.deepEqual(result.api, { applicationVersion: version, contract: null, status: 'unverified', writesAvailable: false });
+      assert.equal(requests().length, 1, 'Unknown versions stop after version bootstrap');
+    }
   }
   configure({ lab: { ...profile, apiContract: '11.0.97', writes: { allowWrites: true, operations: ['updateNetwork', 'updateNetwork:GATEWAY'] } } });
   const investigated = await cli([]);

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decode } from '@toon-format/toon';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const temporary = mkdtempSync(join(tmpdir(), 'unifi-axi-contract-'));
@@ -45,9 +46,9 @@ try {
     ...['bin.js', 'version.js', 'cli.js', 'writes.js', 'write-journal.js', 'secret-output.js',
       'transport.js', 'profiles.js', 'private-file.js', 'security.js', 'application.js',
       'catalogue.js', 'reads.js', 'validation.js', 'paging.js', 'commands.json',
-      'contract-conflicts.json', 'normalization-ledger.json', 'axi-credential.schema.json',
+      'contract-conflicts.json', 'contract-versions.json', 'normalization-ledger.json', 'axi-credential.schema.json',
       'capabilities.json', 'SKILL.md'].map(file => `dist/${file}`),
-    ...['10.6.109', '11.0.97'].map(version => `evidence/sources/network-${version}-openapi.json`),
+    ...Object.keys(contractVersions).map(version => `evidence/sources/network-${version}-openapi.json`),
   ];
   for (const file of required) assert.ok(files.includes(`package/${file}`), `Missing published file: ${file}`);
   for (const file of files) {

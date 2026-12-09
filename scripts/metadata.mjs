@@ -1,7 +1,9 @@
-import { writeFile, copyFile } from 'node:fs/promises';
-import { catalogue, description, guidance, examplesFor } from '../dist/catalogue.js';
+import { readFile, writeFile } from 'node:fs/promises';
+import { catalogue, description, guidance, examplesFor, versions } from '../dist/catalogue.js';
 
-await copyFile(new URL('../src/axi-credential.schema.json', import.meta.url), new URL('../dist/axi-credential.schema.json', import.meta.url));
+const credentialSchema = JSON.parse(await readFile(new URL('../src/axi-credential.schema.json', import.meta.url), 'utf8'));
+credentialSchema.properties.apiContract = { enum: versions };
+await writeFile(new URL('../dist/axi-credential.schema.json', import.meta.url), `${JSON.stringify(credentialSchema, null, 2)}\n`);
 
 await writeFile(new URL('../dist/capabilities.json', import.meta.url), `${JSON.stringify({
   stage: 'B4.11', operations: catalogue,
@@ -14,7 +16,7 @@ await writeFile(new URL('../dist/SKILL.md', import.meta.url), [
   'Use `unifi-axi commands` for static offline discovery.',
   'Use `unifi-axi <command> --help` for inputs and effects.',
   'Implemented reads include supporting catalogues, WAN/VPN overviews, devices, clients, networks, firewall policies and zones, ACL rules, DNS policies, traffic lists, vouchers, Wi-Fi broadcasts and switching structures, plus info/site discovery and doctor.',
-  'Device reads on Network 11.0.97 remain gated by the unresolved CF-007 PoE contract conflict. Network 10.6.109 preserves numeric PoE types.',
+  'Device reads on Network 11.0.97 and 11.1.61 remain gated by the unresolved CF-007 PoE contract conflict. Network 10.6.109 preserves numeric PoE types.',
   'See the [README commands](../README.md#commands) and [limitations](../README.md#limitations) for supported reads and current contract restrictions.',
   'Voucher codes and Wi-Fi passphrases are redacted. Standalone voucher and Wi-Fi exports default off: the selected file profile must set allowSecretExport: true and the caller must supply --secret-output <absolute-path>. Refusal precedes vendor access and file reservation. Export uses a new file in an existing private directory; see the [README reading notes](../README.md#commands) for ordinary output and list pagination metadata. Native read-only semantics remain unchanged. Hosted exports are denied. Diagnostic error codes remain visible.',
   'Use site list to discover site UUIDs; select one with --site <site-id> when home reports ambiguity.',

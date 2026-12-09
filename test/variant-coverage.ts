@@ -224,7 +224,7 @@ export class VariantCoverage {
       version: entry.version, operation: entry.operation, position: entry.positionId,
       direction: entry.position.direction, pointer: entry.position.pointer,
       status: this.observed.has(entry.key) ? 'passed' : 'pending-obligation',
-      ...(!this.observed.has(entry.key) ? { reason: entry.version === '11.0.97' && ['OP-006', 'OP-018', 'OP-019', 'OP-020', 'OP-021', 'OP-022', 'OP-023', 'OP-024'].includes(entry.operation)
+      ...(!this.observed.has(entry.key) ? { reason: entry.version !== '10.6.109' && ['OP-006', 'OP-018', 'OP-019', 'OP-020', 'OP-021', 'OP-022', 'OP-023', 'OP-024'].includes(entry.operation)
         ? 'CF-007 (issue #33): device contract refusal prevents this assertion.'
         : process.platform === 'win32' && entry.position.method !== 'GET'
           ? 'Native Windows durable mutations are deferred to the live list.'

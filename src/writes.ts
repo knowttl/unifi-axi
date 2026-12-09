@@ -297,7 +297,9 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
       `#/paths/${escape(operation.path)}/put/requestBody/content/application~1json/schema`, request.body!);
   }
   if (['OP-049', 'OP-052'].includes(operation.id)) projection = networkProjection(projection!);
-  if (['OP-031', 'OP-037'].includes(operation.id) && ctx.api.contract === '11.0.97' && !Object.hasOwn(request.body!, 'reportFlowEnabled')) {
+  if (['OP-031', 'OP-037'].includes(operation.id) && !Object.hasOwn(request.body!, 'reportFlowEnabled') &&
+      contractValidator(ctx.api.contract!).declaresField(
+        `#/paths/${escape(operation.path)}/${operation.method.toLowerCase()}/requestBody/content/application~1json/schema`, 'reportFlowEnabled')) {
     projection = { ...projection, reportFlowEnabled: true };
   }
   const record = await journal!.claim({ binding: request.binding, identity: ctx.identity, confirmation, operation: operation.id as Intent['operation'],

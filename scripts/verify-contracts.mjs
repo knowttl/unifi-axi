@@ -4,13 +4,19 @@ import { createHash } from 'node:crypto';
 import { compileContract, contractValidator, contractConflicts, validateResponse } from '../dist/validation.js';
 import fixtures from '../test/fixtures/contracts.json' with { type: 'json' };
 import ledger from '../src/normalization-ledger.json' with { type: 'json' };
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 const args = process.argv.slice(2).filter(arg => arg !== '--');
 assert.ok(args.length === 0 || (args.length === 2 && args[0] === '--task' && args[1] === 'B2.1'));
 const canonical = value => value && typeof value === 'object'
   ? Array.isArray(value) ? value.map(canonical) : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+const evidenceReadme = readFileSync(new URL('../evidence/README.md', import.meta.url), 'utf8');
+for (const [version, hash] of Object.entries(contractVersions)) {
+  assert.ok(evidenceReadme.split('\n').some(line => line.includes(`network-${version}-openapi.json`) && line.includes(hash)), `evidence/README.md records ${version}`);
+  assert.equal(createHash('sha256').update(readFileSync(new URL(`../evidence/sources/network-${version}-openapi.json`, import.meta.url))).digest('hex'), hash);
+}
 const rows = [];
-for (const version of ['10.6.109', '11.0.97']) {
+for (const version of Object.keys(contractVersions)) {
   const validator = contractValidator(version);
   const policy = fixtures.find(fixture => fixture.version === version && fixture.pointer.endsWith('/Firewall policy'));
   for (const field of ['startDate', 'stopDate']) {
@@ -48,7 +54,7 @@ for (const version of ['10.6.109', '11.0.97']) {
     }
   }
   const radio = '#/components/schemas/Wireless radio overview/properties/frequencyGHz';
-  assert.equal(validator.validate(radio, 0.9).length === 0, version === '11.0.97');
+  assert.equal(validator.validate(radio, 0.9).length === 0, version !== '10.6.109');
   assert.notDeepEqual(validator.validate(radio, '0.9'), []);
   const poe = '#/components/schemas/Port PoE overview/properties/type';
   const poeResolution = ledger.resolutions.find(rule => rule.id === 'CF-001');

@@ -12,6 +12,7 @@ import { guardEgress } from '../test/fixtures/fake-egress.mjs';
 import { verifyInventory } from '../test/inventory.mjs';
 import { verifyPolicies } from '../test/policies.mjs';
 import { runArtiumProof } from './artium-proof.ts';
+import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 import { guardModuleSource } from './artium-guard.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');

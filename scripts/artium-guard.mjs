@@ -1,7 +1,6 @@
 export function guardModuleSource({ guardSource, ports, deniedLog, processLog, canary }) {
   return `import { guardEgress } from ${JSON.stringify(guardSource)};
 import {appendFileSync,readFileSync} from 'node:fs';
-import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 guardEgress(${JSON.stringify(ports)},()=>appendFileSync(${JSON.stringify(deniedLog)},'denied\\n'));
 if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unifi-input-consumer.mjs')) {
   const config=JSON.parse(readFileSync(process.env.XDG_CONFIG_HOME+'/unifi-axi/config.json','utf8'));

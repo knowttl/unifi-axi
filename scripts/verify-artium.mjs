@@ -12,6 +12,7 @@ import { guardEgress } from '../test/fixtures/fake-egress.mjs';
 import { verifyInventory } from '../test/inventory.mjs';
 import { verifyPolicies } from '../test/policies.mjs';
 import { runArtiumProof } from './artium-proof.ts';
+import { guardModuleSource } from './artium-guard.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2).filter(arg => arg !== '--');
@@ -176,16 +177,7 @@ await runArtiumProof(async guardCallback => {
   cliEnvironment.ARTIUM_AXI_URL = url;
   const ports = [vendorPort, Number(new URL(url).port)];
   const guardSource = pathToFileURL(join(root, 'test/fixtures/fake-egress.mjs')).href;
-  writeFileSync(guard, `import { guardEgress } from ${JSON.stringify(guardSource)};
-import {appendFileSync,readFileSync} from 'node:fs';
-import contractVersions from '../src/contract-versions.json' with { type: 'json' };
-guardEgress(${JSON.stringify(ports)},()=>appendFileSync(${JSON.stringify(deniedLog)},'denied\\n'));
-if (process.argv[1]?.endsWith('/dist/bin.js') || process.argv[1]?.endsWith('unifi-input-consumer.mjs')) {
-  const config=JSON.parse(readFileSync(process.env.XDG_CONFIG_HOME+'/unifi-axi/config.json','utf8'));
-  if (config.profiles.artium.apiKey.env !== 'ARTIUM_SECRET_0' || process.env.ARTIUM_SECRET_0 !== ${JSON.stringify(canary)}) throw Error('Wrong SecretRef');
-  appendFileSync(${JSON.stringify(processLog)},JSON.stringify({pid:process.pid,ppid:process.ppid,config:process.env.XDG_CONFIG_HOME+'/unifi-axi/config.json',secretRef:config.profiles.artium.apiKey})+'\\n');
-}
-`, { mode: 0o600 });
+  writeFileSync(guard, guardModuleSource({ guardSource, ports, deniedLog, processLog, canary }), { mode: 0o600 });
   unifiFixtureRuntime.guard = guard;
   guardEgress(ports, () => appendFileSync(deniedLog, 'denied\n'));
   // Negative control: a swallowed denial is still recorded without opening a socket.

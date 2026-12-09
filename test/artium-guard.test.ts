@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { guardModuleSource } from '../scripts/artium-guard.mjs';
+import { guardModuleSource } from '../scripts/artium-guard.ts';
 
 test('generated Artium guard loads from an output directory outside the repository', () => {
   const output = mkdtempSync(join(tmpdir(), 'unifi-artium-guard-'));

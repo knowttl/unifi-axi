@@ -1,4 +1,4 @@
-export function guardModuleSource({ guardSource, ports, deniedLog, processLog, canary }) {
+export function guardModuleSource({ guardSource, ports, deniedLog, processLog, canary }: { guardSource: string; ports: number[]; deniedLog: string; processLog: string; canary: string }): string {
   return `import { guardEgress } from ${JSON.stringify(guardSource)};
 import {appendFileSync,readFileSync} from 'node:fs';
 guardEgress(${JSON.stringify(ports)},()=>appendFileSync(${JSON.stringify(deniedLog)},'denied\\n'));

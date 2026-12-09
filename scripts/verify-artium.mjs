@@ -13,7 +13,7 @@ import { verifyInventory } from '../test/inventory.mjs';
 import { verifyPolicies } from '../test/policies.mjs';
 import { runArtiumProof } from './artium-proof.ts';
 import contractVersions from '../src/contract-versions.json' with { type: 'json' };
-import { guardModuleSource } from './artium-guard.mjs';
+import { guardModuleSource } from './artium-guard.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2).filter(arg => arg !== '--');

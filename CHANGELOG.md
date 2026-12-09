@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.4](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.1.3...unifi-axi-v0.1.4) (2026-12-09)
+
+
+### Features
+
+* allow writes on UniFi Network 11.1.61 alongside 10.6.109 and 11.0.97 ([#69](https://github.com/knowttl/unifi-axi/issues/69)) ([faabc64](https://github.com/knowttl/unifi-axi/commit/faabc6403eef5c11e09a50f5492ee414fd495f19))
+
+
+### Performance Improvements
+
+* pool packaged CLI discovery spawns and shard long journey suites ([#64](https://github.com/knowttl/unifi-axi/issues/64)) ([aab4dfc](https://github.com/knowttl/unifi-axi/commit/aab4dfc780cc765e34bd4408d3f7345382db6030))
+
 ## [0.1.3](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.1.2...unifi-axi-v0.1.3) (2026-11-03)
 
 

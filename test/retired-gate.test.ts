@@ -41,3 +41,15 @@ test('guard skips only changelog files by exact name', () => {
     assert.deepEqual(scanRetiredGate(directory), ['docs/changelog-policy.md:1']);
   });
 });
+
+test('guard flags the gate name after a dot', () => {
+  withTree({ 'README.md': 'see .no-mistakes.yaml for settings\n' }, directory => {
+    assert.deepEqual(scanRetiredGate(directory), ['README.md:1']);
+  });
+});
+
+test('guard skips changelog files with any single extension', () => {
+  withTree({ 'docs/CHANGELOG.markdown': 'no-mistakes\n', 'docs/changelog.txt.md': 'no-mistakes\n' }, directory => {
+    assert.deepEqual(scanRetiredGate(directory), ['docs/changelog.txt.md:1']);
+  });
+});

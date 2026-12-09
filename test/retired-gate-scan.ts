@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const gateName = /(?<![.\w/-])no-mistakes(?![\w-])/i;
+const gateName = /(?<![\w/-])no-mistakes(?![\w-])/i;
 
 function markdownUnder(root: string, directory: string): string[] {
   const found: string[] = [];
@@ -9,7 +9,7 @@ function markdownUnder(root: string, directory: string): string[] {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       if (relative(root, path) !== join('docs', 'design')) found.push(...markdownUnder(root, path));
-    } else if (/\.(md|markdown)$/i.test(entry.name) && !/^CHANGELOG(\.(md|markdown))?$/i.test(entry.name)) {
+    } else if (/\.(md|markdown)$/i.test(entry.name) && !/^CHANGELOG(\.[^.]+)?$/i.test(entry.name)) {
       found.push(path);
     }
   }

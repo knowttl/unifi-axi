@@ -231,6 +231,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
     ...(writeTask === 'all' || ['B4.2', 'B4.3', 'B4.4', 'B4.5', 'B4.6'].includes(writeTask) ? perVersion('policy-writes', async (h, versions, shard) => (await import('./policy-writes.ts')).verifyPolicyWrites(h, versions, shard), 5) : []),
     ...(writeTask === 'all' || ['B4.9', 'B4.10'].includes(writeTask) ? [['guest-devices', async h => (await import('./guest-devices.ts')).verifyGuestDevices(h)]] : []),
     ...(writeTask === 'all' || ['B4.7', 'B4.8'].includes(writeTask) ? perVersion('wifi-vouchers', async (h, versions, shard) => (await import('./wifi-vouchers.ts')).verifyWifiVouchers(h, versions, shard), 2) : []),
+    ...(writeTask === 'all' ? [['hotspot-guests', async h => (await import('./hotspot-guests.ts')).verifyHotspotGuests(h)]] : []),
     ...(writeTask === 'all' ? perVersion('protocol-variants', async (h, versions, shard) => { await (await import('./protocol-variants.ts')).verifyProtocolVariants(h, versions, shard); return []; }, 4) : []),
   ] : [];
   const suites = journey ? [
@@ -330,10 +331,15 @@ Set-Acl -LiteralPath $p -AclObject $acl
     version: Object.keys(contractVersions), variant: null, direction: 'standalone-synthetic',
     status: 'passed-on-current-platform', nativeWindows: process.platform === 'win32' ? 'passed' : 'PENDING' });
   const operationRows = coverage?.operationRows('10.6.109') ?? [];
+  const guestRows = coverage?.operationRows('11.1.61').filter(row => ['OP-074', 'OP-075', 'OP-076', 'OP-077', 'OP-078', 'OP-079'].includes(row.operation)) ?? [];
   if (coverage && process.platform !== 'win32') {
     assert.equal(operationRows.length, 73);
     assert.deepEqual(operationRows.filter(row => row.status !== 'passed').map(row => row.command), [],
       'Every 10.6.109 operation needs a successful public result and matching HTTP exchange');
+    assert.equal(coverage.operationRows('11.1.61').length, 79);
+    assert.equal(guestRows.length, 6);
+    assert.deepEqual(guestRows.filter(row => row.status !== 'passed').map(row => row.command), [],
+      'Every 11.1.61 Hotspot Guest operation needs a successful public result and matching HTTP exchange');
   }
-  return [...rows, ...inventoryRows, ...operationRows, ...(coverage?.rows() ?? [])];
+  return [...rows, ...inventoryRows, ...operationRows, ...guestRows, ...(coverage?.rows() ?? [])];
 }

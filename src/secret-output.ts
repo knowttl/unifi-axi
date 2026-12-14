@@ -5,7 +5,7 @@ import { PrivateFiles } from './private-file.js';
 import { readOperation } from './reads.js';
 import { Redactor, ToolError } from './security.js';
 
-export const secretReads = new Set(['OP-044', 'OP-047', 'OP-069', 'OP-072']);
+export const secretReads = new Set(['OP-044', 'OP-047', 'OP-069', 'OP-072', 'OP-074', 'OP-075']);
 
 export function responseSecrets(operation: string, row: Record<string, unknown>, redactor: Redactor) {
   const secrets: { id: string; path: string; value: unknown }[] = [];
@@ -13,7 +13,10 @@ export function responseSecrets(operation: string, row: Record<string, unknown>,
     if (typeof value === 'string') secrets.push({ id: row.id as string, path, value: redactor.payload(value) });
   };
   if (operation === 'OP-044' || operation === 'OP-047') keep('/code', row.code);
-  else {
+  else if (operation === 'OP-074' || operation === 'OP-075') {
+    const personal = row.personalWifiPassword as Record<string, unknown> | undefined;
+    if (personal) keep('/personalWifiPassword/password', personal.password);
+  } else {
     const security = row.securityConfiguration as Record<string, unknown>;
     if (['WPA2_PERSONAL', 'WPA2_WPA3_PERSONAL', 'WPA3_PERSONAL'].includes(String(security.type))) {
       keep('/securityConfiguration/passphrase', security.passphrase);

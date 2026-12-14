@@ -34,6 +34,7 @@ const names: Record<string, string> = {
   'OP-054': 'radiusProfiles', 'OP-055': 'lags', 'OP-056': 'lag', 'OP-057': 'mcLagDomains', 'OP-058': 'mcLagDomain',
   'OP-059': 'switchStacks', 'OP-060': 'switchStack', 'OP-061': 'trafficLists', 'OP-064': 'trafficList',
   'OP-066': 'vpnServers', 'OP-067': 'vpnTunnels', 'OP-068': 'wans', 'OP-069': 'wifiBroadcasts', 'OP-072': 'wifiBroadcast',
+  'OP-074': 'guests', 'OP-075': 'guest',
 };
 const confidential = new Set(['apiKey', 'api-key', 'api_key', 'authorization', 'password', 'passphrase', 'token',
   'accessToken', 'refreshToken', 'clientSecret', 'privateKey']);
@@ -154,7 +155,7 @@ export class VariantCoverage {
       this.successfulOperations.add(`${version}:${operation.id}`);
     }
     const receipt = object(result.receipt);
-    const exportDelivered = ['OP-044', 'OP-069'].includes(operation.id) && receipt?.operation === operation.id &&
+    const exportDelivered = ['OP-044', 'OP-069', 'OP-074'].includes(operation.id) && receipt?.operation === operation.id &&
       receipt.delivered === true && typeof receipt.path === 'string' &&
       args.some((arg, index) => arg === '--secret-output' && args[index + 1] === receipt.path);
     const pages = matching.flatMap(({ page }) => page ? [page] : []);
@@ -214,9 +215,10 @@ export class VariantCoverage {
   }
 
   operationRows(version: string) {
-    return catalogue.map(operation => ({ task: 'B4.11', version, operation: operation.id, command: operation.command,
-      effect: operation.effect, direction: 'operation-success',
-      status: this.successfulOperations.has(`${version}:${operation.id}`) ? 'passed' : 'not-observed' }));
+    return catalogue.filter(operation => operation.versions.includes(version))
+      .map(operation => ({ task: 'B4.11', version, operation: operation.id, command: operation.command,
+        effect: operation.effect, direction: 'operation-success',
+        status: this.successfulOperations.has(`${version}:${operation.id}`) ? 'passed' : 'not-observed' }));
   }
 
   rows() {

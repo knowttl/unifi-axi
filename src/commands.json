@@ -363,5 +363,35 @@
     "id": "OP-073",
     "command": "wifi broadcast update",
     "vendorOperationId": "updateWifiBroadcast"
+  },
+  {
+    "id": "OP-074",
+    "command": "hotspot guest list",
+    "vendorOperationId": "getGuests"
+  },
+  {
+    "id": "OP-075",
+    "command": "hotspot guest show",
+    "vendorOperationId": "getGuest"
+  },
+  {
+    "id": "OP-076",
+    "command": "hotspot guest unauthorize-many",
+    "vendorOperationId": "unauthorizeGuests"
+  },
+  {
+    "id": "OP-077",
+    "command": "hotspot guest unauthorize",
+    "vendorOperationId": "unauthorizeGuest"
+  },
+  {
+    "id": "OP-078",
+    "command": "hotspot guest password issue",
+    "vendorOperationId": "issuePersonalWifiPassword"
+  },
+  {
+    "id": "OP-079",
+    "command": "hotspot guest password revoke",
+    "vendorOperationId": "revokePersonalWifiPassword"
   }
 ]

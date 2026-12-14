@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import { application, sites, selectSite } from './application.js';
-import { catalogue, parameterFlag, writeOperations, type Operation } from './catalogue.js';
+import { catalogue, parameterFlag, requireOperationContract, writeOperations, type Operation } from './catalogue.js';
 import { Profiles, writeAllowed, type Selection } from './profiles.js';
 import { readOperation } from './reads.js';
 import { ToolError, type Redactor } from './security.js';
@@ -28,8 +28,10 @@ const families = [
   { writes: ['OP-039', 'OP-040', 'OP-042'], list: 'OP-038', show: 'OP-041', rows: 'firewallZones', row: 'firewallZone', target: 'firewall-zone-id' },
   { writes: ['OP-043', 'OP-045', 'OP-046'], list: 'OP-044', show: 'OP-047', rows: 'vouchers', row: 'voucher', target: 'voucher-id' },
   { writes: ['OP-070', 'OP-071', 'OP-073'], list: 'OP-069', show: 'OP-072', rows: 'wifiBroadcasts', row: 'wifiBroadcast', target: 'wifi-broadcast-id' },
+  { writes: ['OP-076', 'OP-077', 'OP-078', 'OP-079'], list: 'OP-074', show: 'OP-075', rows: 'guests', row: 'guest', target: 'guest-id' },
 ];
 const actions = new Set(['OP-016', 'OP-022', 'OP-023']);
+const bulkDeletes = new Set(['OP-043', 'OP-076']);
 const ordering: Record<string, { read: string; row: string }> = {
   'OP-010': { read: 'OP-009', row: 'aclRuleOrder' }, 'OP-033': { read: 'OP-032', row: 'firewallPolicyOrder' },
 };
@@ -112,11 +114,18 @@ interface Candidate {
   targets: string[];
 }
 
+function stripGuestUsage(guest: Record<string, unknown>): Record<string, unknown> {
+  const authorization = guest.authorization as Record<string, unknown> | undefined;
+  if (!authorization || !Object.hasOwn(authorization, 'usage')) return guest;
+  return { ...guest, authorization: Object.fromEntries(Object.entries(authorization).filter(([key]) => key !== 'usage')) };
+}
+
 async function candidate(ctx: Context, operation: Operation, values: Record<string, string>): Promise<Candidate> {
   const version = ctx.api.contract!;
+  const contract = requireOperationContract(operation, version);
   const site = values.site ?? ctx.selected.profile.siteId ?? selectSite((await sites(ctx.selected.profile, ctx.secret, {}, version, ctx.peer)).sites);
   const inputs: Record<string, string> = { ...values, site };
-  if (operation.id === 'OP-043') {
+  if (bulkDeletes.has(operation.id)) {
     // Preserve the predicate as one expression when adding the approved ID restriction.
     let depth = 0;
     let quote = '';
@@ -135,7 +144,7 @@ async function candidate(ctx: Context, operation: Operation, values: Record<stri
   const pointer = `#/paths/${escape(operation.path)}/${operation.method.toLowerCase()}`;
   let path = operation.path;
   const query = new URLSearchParams();
-  for (const [index, parameter] of operation.contracts.find(contract => contract.version === version)!.parameters.entries()) {
+  for (const [index, parameter] of contract.parameters.entries()) {
     const raw = inputs[parameterFlag(parameter.name)];
     let value = raw === undefined ? parameter.schema.default : parameter.schema.type === 'boolean' ? raw === 'true' :
       ['integer', 'number'].includes(parameter.schema.type ?? '') ? Number(raw) : raw;
@@ -148,7 +157,7 @@ async function candidate(ctx: Context, operation: Operation, values: Record<stri
   }
   let body: Record<string, unknown> | null = null;
   const grants = [operation.vendorOperationId];
-  if (operation.contracts.find(contract => contract.version === version)!.requestBody) {
+  if (contract.requestBody) {
     if (!values['body-file']) throw new ToolError('INVALID_ARGUMENT', `${operation.command} requires --body-file <path>.`);
     let parsed: unknown;
     let text: string;
@@ -172,7 +181,7 @@ async function candidate(ctx: Context, operation: Operation, values: Record<stri
   if (query.size) path += `?${query}`;
   const family = families.find(family => family.writes.includes(operation.id));
   const target = family ? inputs[family.target] ?? null : null;
-  const selectors = Object.fromEntries(['source-firewall-zone-id', 'destination-firewall-zone-id', ...(operation.id === 'OP-043' ? ['filter'] : [])]
+  const selectors = Object.fromEntries(['source-firewall-zone-id', 'destination-firewall-zone-id', ...(bulkDeletes.has(operation.id) ? ['filter'] : [])]
     .filter(key => inputs[key] !== undefined).map(key => [key, inputs[key]!]));
   const targets = target ? [target] : ordering[operation.id] ? orderedIds(body!) : [];
   const binding = digest({ identity: ctx.identity, method: operation.method, path: `/proxy/network/integration${path}`, site: inputs.site!,
@@ -198,6 +207,7 @@ async function selectedState(ctx: Context, request: Pick<Candidate, 'operation' 
       adopted: rows.filter(matches) };
   }
   if (request.operation.id === 'OP-043') return rows.toSorted((a, b) => String(a.id).localeCompare(String(b.id)));
+  if (request.operation.id === 'OP-076') return rows.map(stripGuestUsage).toSorted((a, b) => String(a.id).localeCompare(String(b.id)));
   if (request.operation.id === 'OP-049') return rows.filter(row => row.vlanId === request.body!.vlanId).map(row => ({ id: row.id, vlanId: row.vlanId }));
   if (request.operation.method === 'POST' && !request.target) return rows;
   if (!rows.some(row => (row.id as string).toLowerCase() === request.target)) return null;
@@ -210,6 +220,7 @@ async function selectedState(ctx: Context, request: Pick<Candidate, 'operation' 
       return { ...state, access: { ...access, authorization } };
     }
   }
+  if (['OP-077', 'OP-078', 'OP-079'].includes(request.operation.id)) return stripGuestUsage(state);
   return state;
 }
 
@@ -223,16 +234,17 @@ function receipt(record: Intent, requestId: string) {
       [`unifi-axi write show --request-id ${requestId}`, `unifi-axi write reconcile --request-id ${requestId}`] };
 }
 
-async function verify(ctx: Context, record: Intent): Promise<Intent['outcome']> {
+async function verify(ctx: Context, record: Intent, issued?: Record<string, unknown>): Promise<Intent['outcome']> {
   if (record.outcome === 'rejected') return 'rejected';
   const operation = catalogue.find(op => op.id === record.operation)!;
-  if (record.operation === 'OP-043' || record.operation === 'OP-045') {
+  if (bulkDeletes.has(record.operation) || record.operation === 'OP-045') {
     if (!record.targets) return record.outcome;
-    const listing = await readOperation(ctx.selected.profile, ctx.secret, catalogue.find(op => op.id === 'OP-044')!,
+    const family = families.find(family => family.writes.includes(record.operation))!;
+    const listing = await readOperation(ctx.selected.profile, ctx.secret, catalogue.find(op => op.id === family.list)!,
       { site: record.site }, ctx.api.contract!, ctx.peer, true);
-    const rows: Record<string, unknown>[] = ((listing as Record<string, unknown>).vouchers as Record<string, unknown>[])
+    const rows: Record<string, unknown>[] = ((listing as Record<string, unknown>)[family.rows] as Record<string, unknown>[])
       .map(row => ({ ...row, id: (row.id as string).toLowerCase() }));
-    if (record.operation === 'OP-043') return record.targets.every(id => !rows.some(row => row.id === id)) &&
+    if (bulkDeletes.has(record.operation)) return record.targets.every(id => !rows.some(row => row.id === id)) &&
       ['accepted', 'verified', 'no-op'].includes(record.outcome) ? 'verified' : record.outcome;
     return ['accepted', 'verified'].includes(record.outcome) && record.targets.every(id => {
       const row = rows.find(row => row.id === id);
@@ -246,6 +258,16 @@ async function verify(ctx: Context, record: Intent): Promise<Intent['outcome']> 
   let state = await selectedState(ctx, request) as Record<string, unknown> | null;
   // Resource reads cannot prove a restart, power cycle or this invocation's guest authorization completed.
   if (actions.has(operation.id)) return record.outcome;
+  if (operation.id === 'OP-078') {
+    const personal = state?.personalWifiPassword as Record<string, unknown> | undefined;
+    if (!personal || personal.chosenByGuest !== false || typeof personal.ssid !== 'string') return record.outcome;
+    if (issued && (personal.ssid !== issued.ssid ||
+        (typeof issued.password === 'string' && personal.password !== issued.password))) return record.outcome;
+    return ['accepted', 'verified'].includes(record.outcome) ? 'verified' : record.outcome;
+  }
+  if (operation.id === 'OP-079') {
+    return (state === null || state.personalWifiPassword === undefined) && ['accepted', 'verified', 'no-op'].includes(record.outcome) ? 'verified' : record.outcome;
+  }
   if (operation.id === 'OP-019' && state) state.macAddress = (state.macAddress as string).toLowerCase();
   if (state && ['OP-049', 'OP-052'].includes(operation.id)) state = networkProjection(state);
   if (operation.command.startsWith('firewall policy ')) normalizeProtocols(state);
@@ -262,6 +284,7 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
     if (!values.confirm || !values['request-id']) throw new ToolError('INVALID_ARGUMENT', 'Execution requires --confirm and a stable --request-id.');
   }
   const ctx = await context(profiles, explicit, redactor);
+  requireOperationContract(operation, ctx.api.contract!);
   const request = await candidate(ctx, operation, values);
   if (execute) policy(ctx.selected, request.grants);
   const journal = execute ? new WriteJournal(profiles.path, ctx.selected.name, values['request-id']!) : undefined;
@@ -271,7 +294,7 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
     return inspectWrite(profiles, explicit, redactor, values['request-id']!, true);
   }
   const state = await selectedState(ctx, request);
-  if (operation.id === 'OP-043') request.targets = (state as Record<string, unknown>[]).map(row => String(row.id).toLowerCase()).sort();
+  if (bulkDeletes.has(operation.id)) request.targets = (state as Record<string, unknown>[]).map(row => String(row.id).toLowerCase()).sort();
   if (ordering[operation.id] && (new Set(request.targets).size !== request.targets.length ||
       digest(request.targets.toSorted()) !== digest(orderedIds(state as Record<string, unknown>).toSorted()))) {
     throw new ToolError('WRITE_CONFLICT', 'Ordering must retain exactly the selected IDs without duplicates.');
@@ -279,7 +302,7 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
   const confirmation = digest({ binding: request.binding, state });
   if (!execute) return { preview: { outcome: 'preview', operation: operation.id, grants: request.grants,
     method: operation.method, origin: ctx.selected.profile.origin,
-    path: `/proxy/network/integration${operation.id === 'OP-043' ? request.path.split('?')[0] + '?filter=[REDACTED]' : request.path}`,
+    path: `/proxy/network/integration${bulkDeletes.has(operation.id) ? request.path.split('?')[0] + '?filter=[REDACTED]' : request.path}`,
     site: request.site, targets: request.targets, body: request.body, confirmation,
     identity: ctx.identity, applicationVersion: ctx.api.applicationVersion },
     ...(request.body?.type === 'STANDARD' &&
@@ -304,8 +327,8 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
   }
   const record = await journal!.claim({ binding: request.binding, identity: ctx.identity, confirmation, operation: operation.id as Intent['operation'],
     site: request.site, target: request.target, bodyHash: digest(projection), bodyKeys: Object.keys(projection ?? {}).sort(),
-    selectors: operation.id === 'OP-043' ? {} : request.selectors,
-    ...(operation.id === 'OP-043' ? { targets: request.targets } : {}) });
+    selectors: bulkDeletes.has(operation.id) ? {} : request.selectors,
+    ...(bulkDeletes.has(operation.id) ? { targets: request.targets } : {}) });
   try {
     // Transport calls this after peer verification and before writing HTTP bytes.
     const beforeSend = async () => {
@@ -316,24 +339,26 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
       record.outcome = 'unknown';
       await journal!.save(record);
     };
-    if (operation.method === 'DELETE' && (state === null || (operation.id === 'OP-043' && request.targets.length === 0))) {
+    if (operation.method === 'DELETE' && (state === null || (bulkDeletes.has(operation.id) && request.targets.length === 0) ||
+        (operation.id === 'OP-079' && !(state as Record<string, unknown>).personalWifiPassword))) {
       record.outcome = 'no-op';
       await journal!.save(record);
       return receipt(record, values['request-id']!);
     }
     if (operation.id === 'OP-049' && (state as unknown[]).length) throw new ToolError('WRITE_CONFLICT', 'The requested VLAN is already present. A similar network cannot prove a previous creation.');
     let path = request.path;
-    if (operation.id === 'OP-043') {
+    if (bulkDeletes.has(operation.id)) {
       const url = new URL(path, ctx.selected.profile.origin);
       url.searchParams.set('filter', `and(${values.filter},id.in(${request.targets.join(',')}))`);
       path = url.pathname + url.search;
     }
-    const responses = operation.contracts.find(contract => contract.version === ctx.api.contract)!.responses as Record<string, { content?: unknown }>;
+    const responses = requireOperationContract(operation, ctx.api.contract!).responses as Record<string, { content?: unknown }>;
     const status = Number(Object.keys(responses).find(code => /^2\d\d$/.test(code))!);
     const response = await sendMutation(ctx.selected.profile, ctx.secret, path, {
       method: operation.method, body: request.body === null ? undefined : JSON.stringify(request.body),
       status, bodyless: !responses[String(status)]!.content, peer: ctx.peer, beforeSend,
     });
+    let issued: Record<string, unknown> | undefined;
     if (responses[String(status)]!.content) {
       const pointer = `#/paths/${escape(operation.path)}/${operation.method.toLowerCase()}/responses/${status}/content/application~1json/schema`;
       if (contractValidator(ctx.api.contract!).validate(pointer, response).length) throw new ToolError('RESPONSE_INVALID', 'Invalid mutation acknowledgement.');
@@ -342,6 +367,8 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
         if (!rows || rows.length !== (request.body!.count ?? 1) || rows.some(row => typeof row.id !== 'string' || !uuid.test(row.id)) ||
             new Set(rows.map(row => String(row.id).toLowerCase())).size !== rows.length) throw new ToolError('RESPONSE_INVALID', 'Invalid generated voucher batch.');
         record.targets = rows.map(row => String(row.id).toLowerCase()).sort();
+      } else if (operation.id === 'OP-078') {
+        issued = response as Record<string, unknown>;
       } else if (actions.has(operation.id)) {
         if ((response as Record<string, unknown>).action !== request.body!.action) throw new ToolError('RESPONSE_INVALID', 'Acknowledgement does not match the selected action.');
       } else if (operation.method === 'POST') {
@@ -358,7 +385,7 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
     }
     record.outcome = 'accepted';
     await journal!.save(record);
-    record.outcome = await verify(ctx, record);
+    record.outcome = await verify(ctx, record, issued);
     await journal!.save(record);
   } catch (error) {
     if (record.outcome === 'not-sent') throw error;
@@ -398,7 +425,7 @@ export async function writeOperation(profiles: Profiles, explicit: string | unde
       for (const id of ids) {
         const detail = await readOperation(ctx.selected.profile, ctx.secret, catalogue.find(op => op.id === family.show)!,
           { site: result.write.site, [family.target]: id }, ctx.api.contract!, ctx.peer, true);
-        secrets.push(...responseSecrets(operation.id === 'OP-045' ? 'OP-047' : 'OP-072',
+        secrets.push(...responseSecrets(operation.id === 'OP-045' ? 'OP-047' : operation.id === 'OP-078' ? 'OP-075' : 'OP-072',
           (detail as Record<string, unknown>)[family.row] as Record<string, unknown>, redactor));
       }
       return JSON.stringify({ operation: operation.id, secrets }) + '\n';
@@ -406,7 +433,7 @@ export async function writeOperation(profiles: Profiles, explicit: string | unde
   } catch (error) {
     if (!result) throw error;
     return { ...result, delivery: { path: destination, delivered: false },
-      help: [...(result.help ?? []), 'Reconcile the stored request ID, then export its exact IDs using hotspot voucher show or wifi broadcast show --secret-output <new-file>. Never generate again.'] };
+      help: [...(result.help ?? []), 'Reconcile the stored request ID, then export its exact IDs using hotspot voucher show, hotspot guest show or wifi broadcast show --secret-output <new-file>. Never generate again.'] };
   }
   return { ...result!, delivery: { path: destination, delivered: true } };
 }

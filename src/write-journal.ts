@@ -79,7 +79,7 @@ export class WriteJournal {
         (value.selectors !== undefined && (!value.selectors || typeof value.selectors !== 'object' || Array.isArray(value.selectors) ||
           Object.entries(value.selectors).some(([key, item]) => !['source-firewall-zone-id', 'destination-firewall-zone-id'].includes(key) || typeof item !== 'string' || !uuid.test(item)))) ||
         (value.targets !== undefined && (!Array.isArray(value.targets) || value.targets.some(id => typeof id !== 'string' || !uuid.test(id)) || new Set(value.targets.map(id => id.toLowerCase())).size !== value.targets.length)) ||
-        (value.operation === 'OP-043' && value.targets === undefined) ||
+        (['OP-043', 'OP-076'].includes(value.operation) && value.targets === undefined) ||
         (value.operation === 'OP-045' && ['accepted', 'verified'].includes(value.outcome) && !value.targets?.length) ||
         Object.keys(value).filter(key => !['selectors', 'targets', 'rejection'].includes(key)).sort().join() !== 'auditId,binding,bodyHash,bodyKeys,confirmation,identity,operation,outcome,site,target,version') return corrupt();
     value.site = value.site.toLowerCase();

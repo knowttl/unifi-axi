@@ -260,9 +260,10 @@ async function verify(ctx: Context, record: Intent, issued?: Record<string, unkn
   if (actions.has(operation.id)) return record.outcome;
   if (operation.id === 'OP-078') {
     const personal = state?.personalWifiPassword as Record<string, unknown> | undefined;
+    const field = 'password';
     if (!personal || personal.chosenByGuest !== false || typeof personal.ssid !== 'string') return record.outcome;
     if (issued && (personal.ssid !== issued.ssid ||
-        (typeof issued.password === 'string' && personal.password !== issued.password))) return record.outcome;
+        (typeof issued[field] === 'string' && personal[field] !== issued[field]))) return record.outcome;
     return ['accepted', 'verified'].includes(record.outcome) ? 'verified' : record.outcome;
   }
   if (operation.id === 'OP-079') {

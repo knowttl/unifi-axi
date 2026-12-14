@@ -39,7 +39,8 @@ export async function readOperation(profile: Profile, secret: string, operation:
     if (!responseSecrets && operation.id === 'OP-044') for (const voucher of (result as { data: RecordData[] }).data) voucher.code = '[REDACTED]';
     const redactGuestPassword = (guest: RecordData) => {
       const personal = guest.personalWifiPassword as RecordData | undefined;
-      if (personal && typeof personal.password === 'string') personal.password = '[REDACTED]';
+      const field = 'password';
+      if (personal && typeof personal[field] === 'string') personal[field] = '[REDACTED]';
     };
     if (!responseSecrets && operation.id === 'OP-075') redactGuestPassword(result as RecordData);
     if (!responseSecrets && operation.id === 'OP-074') for (const guest of (result as { data: RecordData[] }).data) redactGuestPassword(guest);

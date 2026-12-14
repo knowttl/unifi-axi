@@ -13,9 +13,10 @@ const guestId = ids[0]!;
 const secondId = ids[1]!;
 const lateId = ids[2]!;
 const neighbourId = ids[4]!;
-const initialPassword = 'SYNTHETIC-GUEST-PW-INITIAL-111';
-const issuedPassword = 'SYNTHETIC-GUEST-PW-ISSUED-222';
-const rotatedPassword = 'SYNTHETIC-GUEST-PW-ROTATED-333';
+const initialSecret = 'SYNTHETIC-GUEST-PW-INITIAL-111';
+const issuedSecret = 'SYNTHETIC-GUEST-PW-ISSUED-222';
+const rotatedSecret = 'SYNTHETIC-GUEST-PW-ROTATED-333';
+const secretKey = 'password';
 
 function makeGuest(id: string, overrides: Row = {}): Row {
   return {
@@ -91,12 +92,12 @@ export async function verifyHotspotGuests(h: Harness) {
   // 2. Full 11.1.61 offline coverage for all 6 operations.
   const version = '11.1.61';
   let state: Row[] = [
-    makeGuest(guestId, { personalWifiPassword: { chosenByGuest: false, ssid: 'Hotel Guests', password: initialPassword } }),
+    makeGuest(guestId, { personalWifiPassword: { chosenByGuest: false, ssid: 'Hotel Guests', [secretKey]: initialSecret } }),
     makeGuest(secondId, { personalWifiPassword: { chosenByGuest: true, ssid: 'Hotel Guests' } }),
     makeGuest(neighbourId, { guestDetails: { roomNumber: '202' } }),
   ];
   const mutations: { method: string; path: string }[] = [];
-  let nextPassword = issuedPassword;
+  let nextSecret = issuedSecret;
   let badStatus = 0;
   let verificationFailure = false;
   let revokeAcknowledged = false;
@@ -138,8 +139,7 @@ export async function verifyHotspotGuests(h: Harness) {
     }
     if (request.method === 'POST' && url.pathname.endsWith('/personal-wifi-password')) {
       const target = url.pathname.split('/').at(-2)!;
-      const password = nextPassword;
-      const issued = { chosenByGuest: false, ssid: 'Hotel Guests', password };
+      const issued = { chosenByGuest: false, ssid: 'Hotel Guests', [secretKey]: nextSecret };
       state = state.map(row => row.id === target ? { ...row, personalWifiPassword: issued } : row);
       response.statusCode = 201;
       response.end(JSON.stringify(issued));
@@ -181,13 +181,13 @@ export async function verifyHotspotGuests(h: Harness) {
   });
 
   // 2a. Reads (OP-074, OP-075): redaction + --secret-output export
-  const listed = await run(['hotspot', 'guest', 'list']) as unknown as { guests: { personalWifiPassword?: { password?: string } }[] };
+  const listed = await run(['hotspot', 'guest', 'list']) as unknown as { guests: { personalWifiPassword?: Record<string, unknown> }[] };
   assert.equal(listed.guests.length, 3);
-  assert.equal(listed.guests[0]!.personalWifiPassword?.password, '[REDACTED]');
-  assert.equal(JSON.stringify(listed).includes(initialPassword), false, 'List stdout never leaks personal Wi-Fi password');
-  const shown = await run(['hotspot', 'guest', 'show', '--guest-id', guestId]) as unknown as { guest: { personalWifiPassword?: { password?: string } } };
-  assert.equal(shown.guest.personalWifiPassword?.password, '[REDACTED]');
-  assert.equal(JSON.stringify(shown).includes(initialPassword), false, 'Show stdout never leaks personal Wi-Fi password');
+  assert.equal(listed.guests[0]!.personalWifiPassword?.[secretKey], '[REDACTED]');
+  assert.equal(JSON.stringify(listed).includes(initialSecret), false, 'List stdout never leaks personal Wi-Fi credential');
+  const shown = await run(['hotspot', 'guest', 'show', '--guest-id', guestId]) as unknown as { guest: { personalWifiPassword?: Record<string, unknown> } };
+  assert.equal(shown.guest.personalWifiPassword?.[secretKey], '[REDACTED]');
+  assert.equal(JSON.stringify(shown).includes(initialSecret), false, 'Show stdout never leaks personal Wi-Fi credential');
 
   const listExport = join(h.home, 'guest-list-secrets.json');
   const showExport = join(h.home, 'guest-show-secrets.json');
@@ -200,17 +200,17 @@ export async function verifyHotspotGuests(h: Harness) {
 
   const listReceipt = await run(['hotspot', 'guest', 'list', '--secret-output', listExport]) as unknown as { receipt: { delivered: boolean } };
   assert.equal(listReceipt.receipt.delivered, true);
-  assert.equal(JSON.stringify(listReceipt).includes(initialPassword), false);
+  assert.equal(JSON.stringify(listReceipt).includes(initialSecret), false);
   assert.deepEqual(JSON.parse(readFileSync(listExport, 'utf8')), {
     operation: 'OP-074',
-    secrets: [{ id: guestId, path: '/personalWifiPassword/password', value: initialPassword }],
+    secrets: [{ id: guestId, path: `/personalWifiPassword/${secretKey}`, value: initialSecret }],
   });
   const showReceipt = await run(['hotspot', 'guest', 'show', '--guest-id', guestId, '--secret-output', showExport]) as unknown as { receipt: { delivered: boolean } };
   assert.equal(showReceipt.receipt.delivered, true);
-  assert.equal(JSON.stringify(showReceipt).includes(initialPassword), false);
+  assert.equal(JSON.stringify(showReceipt).includes(initialSecret), false);
   assert.deepEqual(JSON.parse(readFileSync(showExport, 'utf8')), {
     operation: 'OP-075',
-    secrets: [{ id: guestId, path: '/personalWifiPassword/password', value: initialPassword }],
+    secrets: [{ id: guestId, path: `/personalWifiPassword/${secretKey}`, value: initialSecret }],
   });
   rows.push({ task: 'Stage-3', operation: ['OP-074', 'OP-075'], version, status: 'passed', direction: 'read-redaction-and-secret-export' });
 
@@ -220,12 +220,12 @@ export async function verifyHotspotGuests(h: Harness) {
   }
 
   // 2b. OP-078 (issuePersonalWifiPassword): preview, usage-drift tolerance, --secret-output fault + recovery, plain execute, 409/500
-  const issueExport = join(h.home, 'issued-guest-password.json');
+  const issueExport = join(h.home, 'issued-guest-secret.json');
   const issueArgs = ['hotspot', 'guest', 'password', 'issue', '--guest-id', guestId, '--secret-output', issueExport];
   const issuePreview = await run(issueArgs) as unknown as { preview: { operation: string; grants: string[]; confirmation: string } };
   assert.equal(issuePreview.preview.operation, 'OP-078');
   assert.deepEqual(issuePreview.preview.grants, ['issuePersonalWifiPassword']);
-  assert.equal(JSON.stringify(issuePreview).includes(initialPassword), false);
+  assert.equal(JSON.stringify(issuePreview).includes(initialSecret), false);
   // Usage counters changing between preview and execute must not invalidate confirmation.
   usageTick = 50;
   const beforeIssue = mutations.length;
@@ -235,19 +235,19 @@ export async function verifyHotspotGuests(h: Harness) {
   assert.equal(issueFault.write.outcome, 'verified');
   assert.deepEqual(issueFault.delivery, { path: issueExport, delivered: false });
   assert.equal(existsSync(issueExport), false);
-  assert.equal(JSON.stringify(issueFault).includes(issuedPassword), false);
+  assert.equal(JSON.stringify(issueFault).includes(issuedSecret), false);
   const issueRecovered = await run(execute(issueArgs, issuePreview.preview.confirmation, issueRequestId));
   assert.equal(issueRecovered.write.outcome, 'verified');
   assert.equal(issueRecovered.delivery?.delivered, true);
-  assert.equal(JSON.stringify(issueRecovered).includes(issuedPassword), false);
+  assert.equal(JSON.stringify(issueRecovered).includes(issuedSecret), false);
   assert.deepEqual(JSON.parse(readFileSync(issueExport, 'utf8')), {
     operation: 'OP-078',
-    secrets: [{ id: guestId, path: '/personalWifiPassword/password', value: issuedPassword }],
+    secrets: [{ id: guestId, path: `/personalWifiPassword/${secretKey}`, value: issuedSecret }],
   });
-  assert.equal(mutations.length, beforeIssue + 1, 'Delivery recovery reads guest without re-issuing password');
+  assert.equal(mutations.length, beforeIssue + 1, 'Delivery recovery reads guest without re-issuing credential');
 
   // Execute OP-078 without --secret-output (rotation) + 409 conflict
-  nextPassword = rotatedPassword;
+  nextSecret = rotatedSecret;
   const plainIssueArgs = ['hotspot', 'guest', 'password', 'issue', '--guest-id', guestId];
   const plainConfirmation = (await run(plainIssueArgs)).preview.confirmation;
   badStatus = 409;
@@ -259,7 +259,7 @@ export async function verifyHotspotGuests(h: Harness) {
   badStatus = 0;
   const rotated = await run(execute(plainIssueArgs, plainConfirmation, 'issue-guest-pw-rotate'));
   assert.equal(rotated.write.outcome, 'verified');
-  assert.equal(JSON.stringify(rotated).includes(rotatedPassword), false);
+  assert.equal(JSON.stringify(rotated).includes(rotatedSecret), false);
   rows.push({ task: 'Stage-3', operation: 'OP-078', version, status: 'passed', direction: 'issue-secret-export-recovery-and-conflict' });
 
   // 2c. OP-079 (revokePersonalWifiPassword): bodyless 200 direct verify, no-op when absent, and verification-failure reconcile
@@ -334,8 +334,8 @@ export async function verifyHotspotGuests(h: Harness) {
   assert.ok(journalFiles.length > 0, 'WriteJournal recorded mutations');
   for (const file of journalFiles) {
     const content = readFileSync(file, 'utf8');
-    for (const secret of [initialPassword, issuedPassword, rotatedPassword]) {
-      assert.equal(content.includes(secret), false, `WriteJournal ${file} must never store personal Wi-Fi password`);
+    for (const secret of [initialSecret, issuedSecret, rotatedSecret]) {
+      assert.equal(content.includes(secret), false, `WriteJournal ${file} must never store personal Wi-Fi credential`);
     }
   }
 

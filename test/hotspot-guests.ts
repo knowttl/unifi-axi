@@ -262,25 +262,34 @@ export async function verifyHotspotGuests(h: Harness) {
   assert.equal(JSON.stringify(rotated).includes(rotatedPassword), false);
   rows.push({ task: 'Stage-3', operation: 'OP-078', version, status: 'passed', direction: 'issue-secret-export-recovery-and-conflict' });
 
-  // 2c. OP-079 (revokePersonalWifiPassword): bodyless 200, verification-failure reconcile, no-op when absent
+  // 2c. OP-079 (revokePersonalWifiPassword): bodyless 200 direct verify, no-op when absent, and verification-failure reconcile
   const revokeArgs = ['hotspot', 'guest', 'password', 'revoke', '--guest-id', guestId];
   const revokeConfirmation = (await run(revokeArgs)).preview.confirmation;
-  verificationFailure = true;
   const beforeRevoke = mutations.length;
-  const revokeId = 'revoke-guest-pw-1';
-  const revokedPending = await run(execute(revokeArgs, revokeConfirmation, revokeId));
-  assert.equal(revokedPending.write.outcome, 'accepted');
+  const revokedOk = await run(execute(revokeArgs, revokeConfirmation, 'revoke-guest-pw-ok'));
+  assert.equal(revokedOk.write.outcome, 'verified');
   assert.equal(mutations.length, beforeRevoke + 1);
-  verificationFailure = false;
-  const reconciledRevoke = await run(['write', 'reconcile', '--request-id', revokeId]);
-  assert.equal(reconciledRevoke.write.outcome, 'verified');
-  assert.equal(mutations.length, beforeRevoke + 1, 'Reconciliation never resends revoke');
   // Guest still exists, only personalWifiPassword was removed; revoking again is a no-op.
   assert.ok(state.some(row => row.id === guestId));
   const noopRevokeConfirmation = (await run(revokeArgs)).preview.confirmation;
   const noopRevoke = await run(execute(revokeArgs, noopRevokeConfirmation, 'revoke-guest-pw-noop'));
   assert.equal(noopRevoke.write.outcome, 'no-op');
   assert.equal(mutations.length, beforeRevoke + 1, 'Revoking absent personal password is a no-op');
+  // Re-issue and verify bodyless revoke with verification 503 failure -> accepted -> reconcile -> verified.
+  const reissueConf = (await run(plainIssueArgs)).preview.confirmation;
+  assert.equal((await run(execute(plainIssueArgs, reissueConf, 'issue-guest-pw-for-reconcile'))).write.outcome, 'verified');
+  const revokePendingConf = (await run(revokeArgs)).preview.confirmation;
+  verificationFailure = true;
+  revokeAcknowledged = false;
+  const beforePendingRevoke = mutations.length;
+  const revokeId = 'revoke-guest-pw-reconcile';
+  const revokedPending = await run(execute(revokeArgs, revokePendingConf, revokeId));
+  assert.equal(revokedPending.write.outcome, 'accepted');
+  assert.equal(mutations.length, beforePendingRevoke + 1);
+  verificationFailure = false;
+  const reconciledRevoke = await run(['write', 'reconcile', '--request-id', revokeId]);
+  assert.equal(reconciledRevoke.write.outcome, 'verified');
+  assert.equal(mutations.length, beforePendingRevoke + 1, 'Reconciliation never resends revoke');
   rows.push({ task: 'Stage-3', operation: 'OP-079', version, status: 'passed', direction: 'bodyless-revoke-reconcile-and-noop' });
 
   // 2d. OP-077 (unauthorizeGuest): preview, 403 rejection, execute, verify, no-op when absent

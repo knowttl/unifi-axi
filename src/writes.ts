@@ -8,7 +8,7 @@ import { readOperation } from './reads.js';
 import { ToolError, type Redactor } from './security.js';
 import { contractValidator } from './validation.js';
 import { sendMutation, UpstreamError, type PeerIdentity } from './transport.js';
-import { digest, WriteJournal, type Intent } from './write-journal.js';
+import { digest, matchesSaltedDigest, saltedDigest, WriteJournal, type Intent } from './write-journal.js';
 import { PrivateFiles } from './private-file.js';
 import { isAbsolute } from 'node:path';
 import { responseSecrets } from './secret-output.js';
@@ -120,6 +120,14 @@ function stripGuestUsage(guest: Record<string, unknown>): Record<string, unknown
   return { ...guest, authorization: Object.fromEntries(Object.entries(authorization).filter(([key]) => key !== 'usage')) };
 }
 
+function personalWifiPayload(personal: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  const field = 'password';
+  if (!personal || personal.chosenByGuest !== false || typeof personal.ssid !== 'string' || typeof personal[field] !== 'string') {
+    return undefined;
+  }
+  return { chosenByGuest: false, ssid: personal.ssid, [field]: personal[field] };
+}
+
 async function candidate(ctx: Context, operation: Operation, values: Record<string, string>): Promise<Candidate> {
   const version = ctx.api.contract!;
   const contract = requireOperationContract(operation, version);
@@ -225,8 +233,9 @@ async function selectedState(ctx: Context, request: Pick<Candidate, 'operation' 
 }
 
 function receipt(record: Intent, requestId: string) {
-  const { rejection, ...intent } = record;
-  return { write: { requestId, ...intent },
+  const { rejection, ...rest } = record;
+  delete rest.ackDigest;
+  return { write: { requestId, ...rest },
     ...(record.outcome === 'unknown' ? { error: { code: 'OUTCOME_UNKNOWN', message: 'The request may have reached the vendor. Never resend it.' } } : {}),
     ...(record.outcome === 'rejected' ? { error: { code: 'WRITE_REJECTED',
       message: 'The vendor refused this request. This request ID is final; preview a corrected request with a new ID.' }, upstream: rejection } : {}),
@@ -234,7 +243,7 @@ function receipt(record: Intent, requestId: string) {
       [`unifi-axi write show --request-id ${requestId}`, `unifi-axi write reconcile --request-id ${requestId}`] };
 }
 
-async function verify(ctx: Context, record: Intent, issued?: Record<string, unknown>): Promise<Intent['outcome']> {
+async function verify(ctx: Context, record: Intent): Promise<Intent['outcome']> {
   if (record.outcome === 'rejected') return 'rejected';
   const operation = catalogue.find(op => op.id === record.operation)!;
   if (bulkDeletes.has(record.operation) || record.operation === 'OP-045') {
@@ -259,11 +268,8 @@ async function verify(ctx: Context, record: Intent, issued?: Record<string, unkn
   // Resource reads cannot prove a restart, power cycle or this invocation's guest authorization completed.
   if (actions.has(operation.id)) return record.outcome;
   if (operation.id === 'OP-078') {
-    const personal = state?.personalWifiPassword as Record<string, unknown> | undefined;
-    const field = 'password';
-    if (!personal || personal.chosenByGuest !== false || typeof personal.ssid !== 'string') return record.outcome;
-    if (issued && (personal.ssid !== issued.ssid ||
-        (typeof issued[field] === 'string' && personal[field] !== issued[field]))) return record.outcome;
+    const payload = personalWifiPayload(state?.personalWifiPassword as Record<string, unknown> | undefined);
+    if (!record.ackDigest || !payload || !matchesSaltedDigest(record.ackDigest, payload)) return record.outcome;
     return ['accepted', 'verified'].includes(record.outcome) ? 'verified' : record.outcome;
   }
   if (operation.id === 'OP-079') {
@@ -359,7 +365,6 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
       method: operation.method, body: request.body === null ? undefined : JSON.stringify(request.body),
       status, bodyless: !responses[String(status)]!.content, peer: ctx.peer, beforeSend,
     });
-    let issued: Record<string, unknown> | undefined;
     if (responses[String(status)]!.content) {
       const pointer = `#/paths/${escape(operation.path)}/${operation.method.toLowerCase()}/responses/${status}/content/application~1json/schema`;
       if (contractValidator(ctx.api.contract!).validate(pointer, response).length) throw new ToolError('RESPONSE_INVALID', 'Invalid mutation acknowledgement.');
@@ -369,7 +374,8 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
             new Set(rows.map(row => String(row.id).toLowerCase())).size !== rows.length) throw new ToolError('RESPONSE_INVALID', 'Invalid generated voucher batch.');
         record.targets = rows.map(row => String(row.id).toLowerCase()).sort();
       } else if (operation.id === 'OP-078') {
-        issued = response as Record<string, unknown>;
+        const ackPayload = personalWifiPayload(response as Record<string, unknown>);
+        if (ackPayload) record.ackDigest = saltedDigest(ackPayload);
       } else if (actions.has(operation.id)) {
         if ((response as Record<string, unknown>).action !== request.body!.action) throw new ToolError('RESPONSE_INVALID', 'Acknowledgement does not match the selected action.');
       } else if (operation.method === 'POST') {
@@ -386,7 +392,7 @@ async function performWrite(profiles: Profiles, explicit: string | undefined, re
     }
     record.outcome = 'accepted';
     await journal!.save(record);
-    record.outcome = await verify(ctx, record, issued);
+    record.outcome = await verify(ctx, record);
     await journal!.save(record);
   } catch (error) {
     if (record.outcome === 'not-sent') throw error;

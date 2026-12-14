@@ -16,6 +16,7 @@ const neighbourId = ids[4]!;
 const initialSecret = 'SYNTHETIC-GUEST-PW-INITIAL-111';
 const issuedSecret = 'SYNTHETIC-GUEST-PW-ISSUED-222';
 const rotatedSecret = 'SYNTHETIC-GUEST-PW-ROTATED-333';
+const staleSecret = 'SYNTHETIC-GUEST-PW-STALE-RECONCILE-444';
 const secretKey = 'password';
 
 function makeGuest(id: string, overrides: Row = {}): Row {
@@ -102,6 +103,8 @@ export async function verifyHotspotGuests(h: Harness) {
   let verificationFailure = false;
   let revokeAcknowledged = false;
   let injectLate = false;
+  let deferIssuedState = false;
+  let pendingIssued: Row | undefined;
   let usageTick = 0;
 
   h.seed(async (request, response) => {
@@ -140,7 +143,8 @@ export async function verifyHotspotGuests(h: Harness) {
     if (request.method === 'POST' && url.pathname.endsWith('/personal-wifi-password')) {
       const target = url.pathname.split('/').at(-2)!;
       const issued = { chosenByGuest: false, ssid: 'Hotel Guests', [secretKey]: nextSecret };
-      state = state.map(row => row.id === target ? { ...row, personalWifiPassword: issued } : row);
+      if (deferIssuedState) pendingIssued = issued;
+      else state = state.map(row => row.id === target ? { ...row, personalWifiPassword: issued } : row);
       response.statusCode = 201;
       response.end(JSON.stringify(issued));
       return;
@@ -260,6 +264,22 @@ export async function verifyHotspotGuests(h: Harness) {
   const rotated = await run(execute(plainIssueArgs, plainConfirmation, 'issue-guest-pw-rotate'));
   assert.equal(rotated.write.outcome, 'verified');
   assert.equal(JSON.stringify(rotated).includes(rotatedSecret), false);
+  // Stale read-back during OP-078 execute + write reconcile retains accepted until read-back matches acknowledged credential.
+  nextSecret = staleSecret;
+  const staleConf = (await run(plainIssueArgs)).preview.confirmation;
+  deferIssuedState = true;
+  pendingIssued = undefined;
+  const beforeStale = mutations.length;
+  const staleId = 'issue-guest-pw-stale-reconcile';
+  const staleResult = await run(execute(plainIssueArgs, staleConf, staleId));
+  assert.equal(staleResult.write.outcome, 'accepted');
+  const staleReconciled = await run(['write', 'reconcile', '--request-id', staleId]);
+  assert.equal(staleReconciled.write.outcome, 'accepted');
+  deferIssuedState = false;
+  state = state.map(row => row.id === guestId ? { ...row, personalWifiPassword: pendingIssued! } : row);
+  const freshReconciled = await run(['write', 'reconcile', '--request-id', staleId]);
+  assert.equal(freshReconciled.write.outcome, 'verified');
+  assert.equal(mutations.length, beforeStale + 1, 'Stale reconcile never resends credential issuance');
   rows.push({ task: 'Stage-3', operation: 'OP-078', version, status: 'passed', direction: 'issue-secret-export-recovery-and-conflict' });
 
   // 2c. OP-079 (revokePersonalWifiPassword): bodyless 200 direct verify, no-op when absent, and verification-failure reconcile
@@ -334,7 +354,7 @@ export async function verifyHotspotGuests(h: Harness) {
   assert.ok(journalFiles.length > 0, 'WriteJournal recorded mutations');
   for (const file of journalFiles) {
     const content = readFileSync(file, 'utf8');
-    for (const secret of [initialSecret, issuedSecret, rotatedSecret]) {
+    for (const secret of [initialSecret, issuedSecret, rotatedSecret, staleSecret]) {
       assert.equal(content.includes(secret), false, `WriteJournal ${file} must never store personal Wi-Fi credential`);
     }
   }

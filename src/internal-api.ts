@@ -406,6 +406,52 @@ interface InternalCandidate {
   existing: InternalUserRecord | undefined;
 }
 
+function reservationSetCandidate(
+  ctx: InternalContext,
+  operation: InternalOperation,
+  site: ResolvedSite,
+  input: ParsedSetBody,
+  target: string | null,
+  existing?: InternalUserRecord,
+): InternalCandidate {
+  const grants = [operation.operationName];
+  const method: 'PUT' | 'POST' = target ? 'PUT' : 'POST';
+  const subpath = target ? `/rest/user/${target}` : '/rest/user';
+  const optionalFields: Record<string, unknown> = {
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.note !== undefined ? { note: input.note } : {}),
+    ...(input.local_dns_record_enabled !== undefined ? { local_dns_record_enabled: input.local_dns_record_enabled } : {}),
+    ...(input.local_dns_record !== undefined ? { local_dns_record: input.local_dns_record } : {}),
+  };
+  const wireBody: Record<string, unknown> = {
+    ...(target ? {} : { mac: input.mac }),
+    use_fixedip: true,
+    fixed_ip: input.fixed_ip,
+    network_id: input.network_id,
+    ...optionalFields,
+  };
+  const projection: Record<string, unknown> = {
+    mac: input.mac,
+    use_fixedip: true,
+    fixed_ip: input.fixed_ip,
+    network_id: input.network_id,
+    ...optionalFields,
+  };
+  const fullPath = `/proxy/network/api/s/${encodeURIComponent(site.internalReference)}${subpath}`;
+  const binding = digest({
+    apiSurface: 'internal',
+    identity: ctx.identity,
+    method,
+    path: fullPath,
+    site: site.id,
+    siteReference: site.internalReference,
+    targets: target ? [target] : [],
+    body: wireBody,
+    grants,
+  });
+  return { operation, method, subpath, fullPath, site, target, wireBody, projection, grants, binding, existing };
+}
+
 async function buildInternalCandidate(
   ctx: InternalContext,
   operation: InternalOperation,
@@ -418,42 +464,7 @@ async function buildInternalCandidate(
     const input = await readSetBody(ctx.bundle, values['body-file']);
     const users = await fetchUsers(ctx, site.internalReference);
     const existing = users.find(user => user.mac.toLowerCase() === input.mac);
-    const target = existing ? existing._id.toLowerCase() : null;
-    const method: 'PUT' | 'POST' = target ? 'PUT' : 'POST';
-    const subpath = target ? `/rest/user/${target}` : '/rest/user';
-    const optionalFields: Record<string, unknown> = {
-      ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.note !== undefined ? { note: input.note } : {}),
-      ...(input.local_dns_record_enabled !== undefined ? { local_dns_record_enabled: input.local_dns_record_enabled } : {}),
-      ...(input.local_dns_record !== undefined ? { local_dns_record: input.local_dns_record } : {}),
-    };
-    const wireBody: Record<string, unknown> = {
-      ...(target ? {} : { mac: input.mac }),
-      use_fixedip: true,
-      fixed_ip: input.fixed_ip,
-      network_id: input.network_id,
-      ...optionalFields,
-    };
-    const projection: Record<string, unknown> = {
-      mac: input.mac,
-      use_fixedip: true,
-      fixed_ip: input.fixed_ip,
-      network_id: input.network_id,
-      ...optionalFields,
-    };
-    const fullPath = `/proxy/network/api/s/${encodeURIComponent(site.internalReference)}${subpath}`;
-    const binding = digest({
-      apiSurface: 'internal',
-      identity: ctx.identity,
-      method,
-      path: fullPath,
-      site: site.id,
-      siteReference: site.internalReference,
-      targets: target ? [target] : [],
-      body: wireBody,
-      grants,
-    });
-    return { operation, method, subpath, fullPath, site, target, wireBody, projection, grants, binding, existing };
+    return reservationSetCandidate(ctx, operation, site, input, existing?._id.toLowerCase() ?? null, existing);
   }
 
   if (operation.id === 'INT-004') {
@@ -571,18 +582,29 @@ export async function writeInternalOperation(
   }
 
   const ctx = await internalContext(profiles, explicit, redactor);
-  const candidate = await buildInternalCandidate(ctx, operation, values);
-  if (execute) requireInternalWritePolicy(ctx.selected, candidate.grants);
-
+  if (execute) requireInternalWritePolicy(ctx.selected, [operation.operationName]);
   const journal = execute ? new WriteJournal(profiles.path, ctx.selected.name, values['request-id']!) : undefined;
   const previous = await journal?.read();
   if (previous) {
-    if (previous.binding !== candidate.binding || previous.confirmation !== values.confirm) {
+    let matches = previous.operation === operation.id && previous.confirmation === values.confirm && previous.identity === ctx.identity;
+    if (matches && operation.id === 'INT-003') {
+      const site = await resolveInternalSite(ctx, values.site);
+      const input = await readSetBody(ctx.bundle, values['body-file']);
+      const create = reservationSetCandidate(ctx, operation, site, input, null);
+      matches = previous.bodyHash === digest(create.projection) && (
+        previous.binding === create.binding ||
+        (previous.target !== null && previous.binding === reservationSetCandidate(ctx, operation, site, input, previous.target).binding)
+      );
+    } else if (matches) {
+      matches = previous.binding === (await buildInternalCandidate(ctx, operation, values)).binding;
+    }
+    if (!matches) {
       throw new ToolError('WRITE_BINDING_MISMATCH', 'Request ID is bound to another request or identity.');
     }
     return inspectInternalWrite(profiles, explicit, redactor, values['request-id']!, true);
   }
 
+  const candidate = await buildInternalCandidate(ctx, operation, values);
   const state = stateSnapshot(candidate.existing);
   const confirmation = digest({ binding: candidate.binding, state });
 

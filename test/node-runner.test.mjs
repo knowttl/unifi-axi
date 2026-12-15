@@ -16,10 +16,11 @@ function runFixture(t, filename, source, platform = process.platform) {
   const runner = new URL('../scripts/test-node.mjs', import.meta.url);
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+  writeFileSync(join(cwd, 'run.mjs'), `
     Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
     await import(${JSON.stringify(runner)});
-  `], { cwd, env, encoding: 'utf8' });
+  `);
+  const result = spawnSync(process.execPath, ['run.mjs'], { cwd, env, encoding: 'utf8' });
   assert.ifError(result.error);
   const output = result.stdout + result.stderr;
   assert.equal(result.status, 1, output);

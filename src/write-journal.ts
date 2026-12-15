@@ -4,6 +4,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { PrivateFiles } from './private-file.js';
 import { ToolError } from './security.js';
 import { writeOperations } from './catalogue.js';
+import { internalWriteOperations } from './internal-catalogue.js';
 import type { VendorFailure } from './transport.js';
 
 function canonical(item: unknown): unknown {
@@ -55,6 +56,7 @@ export interface Intent {
 }
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const objectId = /^[a-f0-9]{24}$/i;
 function corrupt(): never { throw new ToolError('WRITE_JOURNAL_INVALID', 'Incomplete or corrupt request ownership. Never retry this ID with a mutation.'); }
 
 export class WriteJournal {
@@ -87,10 +89,12 @@ export class WriteJournal {
     }
     let value: Intent;
     try { value = JSON.parse(text) as Intent; } catch { return corrupt(); }
+    const isInternal = typeof value?.operation === 'string' && internalWriteOperations.has(value.operation);
+    const validTarget = (target: unknown) => target === null || (typeof target === 'string' && (isInternal ? objectId.test(target) : uuid.test(target)));
     if (!value || value.version !== 1 || !uuid.test(value.auditId) ||
         ![value.binding, value.identity, value.confirmation, value.bodyHash].every(item => typeof item === 'string' && hash.test(item)) ||
-        !writeOperations.has(value.operation) || typeof value.site !== 'string' || !uuid.test(value.site) ||
-        (value.target !== null && (typeof value.target !== 'string' || !uuid.test(value.target))) ||
+        (!writeOperations.has(value.operation) && !isInternal) || typeof value.site !== 'string' || !uuid.test(value.site) ||
+        !validTarget(value.target) ||
         !['not-sent', 'unknown', 'accepted', 'verified', 'no-op', 'rejected'].includes(value.outcome) ||
         (value.outcome === 'rejected' && (!value.rejection || !Number.isInteger(value.rejection.status) || value.rejection.status < 400 || value.rejection.status >= 500)) ||
         (value.rejection !== undefined && (value.outcome !== 'rejected' ||

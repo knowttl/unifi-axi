@@ -47,7 +47,7 @@ try {
       'transport.js', 'profiles.js', 'private-file.js', 'security.js', 'application.js',
       'catalogue.js', 'reads.js', 'validation.js', 'paging.js', 'commands.json',
       'contract-conflicts.json', 'contract-versions.json', 'normalization-ledger.json', 'axi-credential.schema.json',
-      'capabilities.json', 'SKILL.md'].map(file => `dist/${file}`),
+      'internal-schemas-11.1.61.json', 'capabilities.json', 'SKILL.md'].map(file => `dist/${file}`),
     ...Object.keys(contractVersions).map(version => `evidence/sources/network-${version}-openapi.json`),
   ];
   for (const file of required) assert.ok(files.includes(`package/${file}`), `Missing published file: ${file}`);

@@ -58,6 +58,15 @@ function vendorFailure(status: number, text: string, apiKey: string, mutation?: 
 }
 
 export async function readJson(profile: Profile, apiKey: string, path: string, budget = readBudget(), peer?: PeerIdentity): Promise<unknown> {
+  return readWithPrefix(profile, apiKey, '/proxy/network/integration', path, budget, peer);
+}
+
+export async function readInternalJson(profile: Profile, keyValue: string, siteReference: string, subpath: string, budget = readBudget(), peer?: PeerIdentity): Promise<unknown> {
+  const normalized = subpath.startsWith('/') ? subpath : `/${subpath}`;
+  return readWithPrefix(profile, keyValue, `/proxy/network/api/s/${encodeURIComponent(siteReference)}`, normalized, budget, peer);
+}
+
+async function readWithPrefix(profile: Profile, keyValue: string, prefix: string, path: string, budget: ReadBudget, peer?: PeerIdentity): Promise<unknown> {
   const deadline = Math.min(budget.deadline, Date.now() + 10_000);
   const timeout = () => new ToolError('TIMEOUT', 'API request exceeded its deadline.');
   if (active >= 2) {
@@ -73,7 +82,7 @@ export async function readJson(profile: Profile, apiKey: string, path: string, b
   try {
     for (let attempt = 0; ; attempt++) {
       if (Date.now() >= deadline) throw timeout();
-      try { return await requestJson(profile, apiKey, path, deadline, budget, attempt < 2, peer); }
+      try { return await requestJson(profile, keyValue, `${prefix}${path}`, deadline, budget, attempt < 2, peer); }
       catch (error) {
         if (!(error instanceof Retryable) || attempt >= 2) throw error;
         if (Date.now() + error.wait >= deadline) throw timeout();
@@ -89,7 +98,12 @@ export async function readJson(profile: Profile, apiKey: string, path: string, b
 
 // Mutations deliberately bypass the read retry loop.
 export async function sendMutation(profile: Profile, apiKey: string, path: string, mutation: Mutation): Promise<unknown> {
-  return requestJson(profile, apiKey, path, Date.now() + 10_000, readBudget(), false, undefined, mutation);
+  return requestJson(profile, apiKey, `/proxy/network/integration${path}`, Date.now() + 10_000, readBudget(), false, undefined, mutation);
+}
+
+export async function sendInternalMutation(profile: Profile, keyValue: string, siteReference: string, subpath: string, mutation: Mutation): Promise<unknown> {
+  const normalized = subpath.startsWith('/') ? subpath : `/${subpath}`;
+  return requestJson(profile, keyValue, `/proxy/network/api/s/${encodeURIComponent(siteReference)}${normalized}`, Date.now() + 10_000, readBudget(), false, undefined, mutation);
 }
 
 async function requestJson(profile: Profile, apiKey: string, path: string, expires: number, budget: ReadBudget, retry: boolean,
@@ -139,7 +153,7 @@ async function requestJson(profile: Profile, apiKey: string, path: string, expir
     return await new Promise<unknown>((resolve, reject) => {
       let failedStatus: number | undefined;
       const failedRead = (error: unknown) => reject(failedStatus === undefined ? error : vendorFailure(failedStatus, '', apiKey, mutation));
-      const call = request(new URL(`/proxy/network/integration${path}`, origin), {
+      const call = request(new URL(path, origin), {
         method: mutation?.method ?? 'GET', agent,
         headers: { 'X-API-KEY': apiKey, Accept: 'application/json',
           ...(mutation?.body !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(mutation.body) } : {}) },

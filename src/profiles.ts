@@ -7,6 +7,11 @@ import { Redactor, ToolError } from './security.js';
 import contractHashes from './contract-versions.json' with { type: 'json' };
 
 export type SecretRef = { env: string } | { file: string };
+export interface InternalApiConfig {
+  enabled: boolean;
+  allowWrites?: boolean;
+  operations?: string[];
+}
 export interface Profile {
   origin: string;
   apiKey: SecretRef;
@@ -15,6 +20,7 @@ export interface Profile {
   allowSecretExport?: boolean;
   tls?: { trustedCertificatePem: string; peerFingerprintSha256: string; connectAddress?: string };
   writes?: { allowWrites: boolean; operations: string[] };
+  internalApi?: InternalApiConfig;
 }
 interface Config { version: 1; defaultProfile?: string; profiles: Record<string, Profile> }
 export interface Selection { name: string; source: string; profile: Profile }
@@ -22,8 +28,18 @@ export function writeAllowed(profile: Profile, grants: string[]): boolean {
   return !/^(1|true)$/i.test(process.env.UNIFI_AXI_READ_ONLY ?? '') && profile.writes?.allowWrites === true &&
     grants.every(grant => profile.writes!.operations.includes(grant));
 }
+export function internalApiEnabled(profile: Profile): boolean {
+  return profile.internalApi?.enabled === true;
+}
+export function internalWriteAllowed(profile: Profile, grants: string[]): boolean {
+  return !/^(1|true)$/i.test(process.env.UNIFI_AXI_READ_ONLY ?? '') &&
+    profile.internalApi?.enabled === true &&
+    profile.internalApi?.allowWrites === true &&
+    Array.isArray(profile.internalApi.operations) &&
+    grants.every(grant => profile.internalApi!.operations!.includes(grant));
+}
 const profileName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const fields = ['origin', 'apiKey', 'siteId', 'apiContract', 'allowSecretExport', 'tls', 'writes'];
+const fields = ['origin', 'apiKey', 'siteId', 'apiContract', 'allowSecretExport', 'tls', 'writes', 'internalApi'];
 
 function invalid(message: string): never { throw new ToolError('CONFIG_INVALID', message); }
 function object(value: unknown, keys: string[], label: string): Record<string, unknown> {
@@ -54,6 +70,15 @@ export function validateProfile(value: unknown, platform = process.platform): Pr
   if (data.writes !== undefined) {
     const writes = object(data.writes, ['allowWrites', 'operations'], 'writes');
     if (typeof writes.allowWrites !== 'boolean' || !Array.isArray(writes.operations) || writes.operations.some(op => typeof op !== 'string' || !/^(?:OP-\d{3}|[A-Za-z][A-Za-z0-9]*(?::[A-Z][A-Z0-9_]*)?)$/.test(op))) invalid('writes requires allowWrites and an operations array of exact vendor operation or variant IDs.');
+  }
+  if (data.internalApi !== undefined) {
+    const internalApi = object(data.internalApi, ['enabled', 'allowWrites', 'operations'], 'internalApi');
+    if (typeof internalApi.enabled !== 'boolean') invalid('internalApi requires a boolean enabled flag.');
+    if (internalApi.allowWrites !== undefined && typeof internalApi.allowWrites !== 'boolean') invalid('internalApi.allowWrites must be a boolean.');
+    if (internalApi.operations !== undefined && (!Array.isArray(internalApi.operations) ||
+        internalApi.operations.some(op => typeof op !== 'string' || !/^(?:INT-\d{3}|[A-Za-z][A-Za-z0-9]*(?::[A-Z][A-Z0-9_]*)?)$/.test(op)))) {
+      invalid('internalApi.operations must be an array of exact internal operation IDs.');
+    }
   }
   if (data.tls !== undefined) {
     const tls = object(data.tls, ['trustedCertificatePem', 'peerFingerprintSha256', 'connectAddress'], 'tls');
@@ -113,13 +138,13 @@ export class Profiles {
       if (!Object.hasOwn(config.profiles, named)) throw new ToolError('PROFILE_NOT_FOUND', 'Selected profile does not exist.');
       return { name: named, source: 'file', profile: config.profiles[named]! };
     }
-    const names = ['ORIGIN', 'API_KEY', 'SITE_ID', 'API_CONTRACT', 'TLS', 'WRITES'];
+    const names = ['ORIGIN', 'API_KEY', 'SITE_ID', 'API_CONTRACT', 'TLS', 'WRITES', 'INTERNAL_API'];
     if (names.some(name => this.env[`UNIFI_AXI_${name}`] !== undefined)) {
       if (!this.env.UNIFI_AXI_ORIGIN || !this.env.UNIFI_AXI_API_KEY) invalid('Partial environment profile: origin and API key are required.');
       const profile: Record<string, unknown> = { origin: this.env.UNIFI_AXI_ORIGIN };
-      for (const [field, name] of [['siteId', 'SITE_ID'], ['apiContract', 'API_CONTRACT'], ['tls', 'TLS'], ['writes', 'WRITES']]) {
+      for (const [field, name] of [['siteId', 'SITE_ID'], ['apiContract', 'API_CONTRACT'], ['tls', 'TLS'], ['writes', 'WRITES'], ['internalApi', 'INTERNAL_API']]) {
         const value = this.env[`UNIFI_AXI_${name}`];
-        if (value !== undefined) profile[field!] = ['tls', 'writes'].includes(field!) ? json(value) : value;
+        if (value !== undefined) profile[field!] = ['tls', 'writes', 'internalApi'].includes(field!) ? json(value) : value;
       }
       return { name: 'env', source: 'environment', profile: validateProfile(profile) };
     }

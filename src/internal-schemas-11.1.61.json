@@ -1,0 +1,66 @@
+{
+  "version": "11.1.61",
+  "apiSurface": "internal",
+  "transportPrefix": "/proxy/network/api/s/{site}",
+  "schemas": {
+    "restUserRecord": {
+      "type": "object",
+      "required": ["_id", "mac"],
+      "properties": {
+        "_id": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" },
+        "mac": { "type": "string", "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$" },
+        "site_id": { "type": "string" },
+        "name": { "type": "string" },
+        "hostname": { "type": "string" },
+        "note": { "type": "string" },
+        "use_fixedip": { "type": "boolean" },
+        "fixed_ip": { "type": "string" },
+        "network_id": { "type": "string" },
+        "local_dns_record_enabled": { "type": "boolean" },
+        "local_dns_record": { "type": "string" },
+        "blocked": { "type": "boolean" }
+      }
+    },
+    "restUserResponse": {
+      "type": "object",
+      "required": ["meta", "data"],
+      "properties": {
+        "meta": {
+          "type": "object",
+          "required": ["rc"],
+          "properties": {
+            "rc": { "type": "string", "const": "ok" }
+          }
+        },
+        "data": {
+          "type": "array",
+          "items": { "$ref": "#/schemas/restUserRecord" }
+        }
+      }
+    },
+    "setClientReservationRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mac", "fixed_ip", "network_id"],
+      "properties": {
+        "mac": { "type": "string", "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$" },
+        "fixed_ip": { "type": "string", "format": "ipv4" },
+        "network_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "name": { "type": "string", "maxLength": 256 },
+        "note": { "type": "string", "maxLength": 1024 },
+        "local_dns_record_enabled": { "type": "boolean" },
+        "local_dns_record": { "type": "string", "maxLength": 253 }
+      }
+    },
+    "clearClientReservationWire": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["use_fixedip", "fixed_ip", "network_id"],
+      "properties": {
+        "use_fixedip": { "type": "boolean", "const": false },
+        "fixed_ip": { "type": "string", "const": "" },
+        "network_id": { "type": "string", "const": "" }
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { encode } from '@toon-format/toon';
-import { catalogue, readOperations, parameterFlag, description, guidance, examplesFor, type Operation, type Parameter } from './catalogue.js';
+import { catalogue, readOperations, requireOperationContract, parameterFlag, description, guidance, examplesFor, type Operation, type Parameter } from './catalogue.js';
 import { Profiles, configPath } from './profiles.js';
 import { Redactor, ToolError } from './security.js';
 import { application, sites, selectSite } from './application.js';
@@ -34,7 +34,7 @@ function flagsFor(operation?: Operation): Flag[] {
   const flags: Flag[] = [{ name: 'help', type: 'switch', required: false }];
   if (!operation) return flags;
   flags.push({ name: 'profile', type: 'string', required: false }, { name: 'config', type: 'string', required: false });
-  if (secretReads.has(operation.id) || ['OP-045', 'OP-070', 'OP-073'].includes(operation.id)) flags.push({ name: 'secret-output', type: 'string', required: false });
+  if (secretReads.has(operation.id) || ['OP-045', 'OP-070', 'OP-073', 'OP-078'].includes(operation.id)) flags.push({ name: 'secret-output', type: 'string', required: false });
   for (const parameter of operation.contracts[0]!.parameters) {
     flags.push({ name: parameterFlag(parameter.name), type: parameter.schema.type ?? 'string',
       required: parameter.name !== 'siteId' && (parameter.required ?? false), default: parameter.schema.default, schema: parameter.schema });
@@ -115,6 +115,7 @@ export async function main(args: string[]): Promise<number> {
     if (operation) {
       return output({ command, summary: operation.summary, status: operation.status,
         effect: operation.effect, method: operation.method, path: operation.path,
+        versions: operation.contracts.map(contract => contract.version),
         permission: 'Local Integration API key; effective upstream permissions unverified.',
         output: foundationWrites.has(operation.id) ? 'Preview by default. Execution requires exact grants, matching confirmation and a stable request ID.' : operation.status === 'implemented' ? 'Validated read data with actual Network version and selected contract.' : 'No vendor output until implemented. This operation fails before network access.',
         ...(operation.contracts.some(contract => contract.requestBody) ? {
@@ -140,8 +141,10 @@ export async function main(args: string[]): Promise<number> {
         ['unifi-axi commands', 'unifi-axi info --help', 'unifi-axi auth status'] });
   }
   if (command === 'commands') {
-    return output({ count: catalogue.length, commands: catalogue.map(({ id, command, effect, status }) => ({ id, command, effect, status })),
-      help: ['unifi-axi info --help', 'unifi-axi site list --help'] });
+    return output({ count: catalogue.length, commands: catalogue.map(({ id, command, effect, status, contracts }) => ({
+      id, command, effect, status, versions: contracts.map(contract => contract.version),
+    })),
+    help: ['unifi-axi info --help', 'unifi-axi site list --help'] });
   }
   if (command === 'setup') {
     try {
@@ -238,6 +241,7 @@ export async function main(args: string[]): Promise<number> {
       if (command === 'info' || command === 'doctor') return emit({ ...result,
         ...(command === 'doctor' ? { doctor: { credentials: 'resolved', tls: 'verified', application: 'accessible' } } : {}) });
       if (operation && readOperations.has(operation.id)) {
+        requireOperationContract(operation, result.api.contract);
         const inputs = { ...values };
         if (operation.path.includes('{siteId}') && !inputs.site) {
           inputs.site = selected.profile.siteId ?? selectSite((await sites(selected.profile, secret, {}, result.api.contract)).sites);

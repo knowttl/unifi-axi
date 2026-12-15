@@ -10,7 +10,7 @@ Agent-facing CLI for the official UniFi Network Integration API, read-only by de
 ## Why this exists
 
 Agents that manage a UniFi controller need bounded, structured answers and safe write paths, not raw vendor JSON.
-`unifi-axi` covers all 73 vendor operations of the Network Integration API and returns bounded TOON on stdout with structured error codes and next-step hints.
+`unifi-axi` covers all official vendor operations of the Network Integration API across shipped contracts (73 on 10.6.109 and 11.0.97; 79 on 11.1.61 including Hotspot Guest operations) and returns bounded TOON on stdout with structured error codes and next-step hints.
 Credentials are references only, TLS verification cannot be disabled, and every implemented write requires a preview, exact grants, a confirmation and a stable request ID.
 
 ## Quickstart

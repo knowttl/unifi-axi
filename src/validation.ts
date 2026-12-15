@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ToolError } from './security.js';
 import conflicts from './contract-conflicts.json' with { type: 'json' };
 import ledger from './normalization-ledger.json' with { type: 'json' };
-import { catalogue } from './catalogue.js';
+import { catalogue, requireOperationContract } from './catalogue.js';
 import hashes from './contract-versions.json' with { type: 'json' };
 
 interface Schema {
@@ -281,6 +281,7 @@ export function contractConflicts(version: string, family?: string) {
 export function validateResponse(version: string, operationId: string, value: unknown): void {
   const operation = catalogue.find(operation => operation.id === operationId);
   if (!operation) throw new Error(`Unknown operation: ${operationId}`);
+  requireOperationContract(operation, version);
   const pointer = `#/paths/${escape(operation.path)}/${operation.method.toLowerCase()}/responses/200/content/application~1json/schema`;
   const validator = contractValidator(version);
   const blocked = validator.structuralConflicts(pointer);

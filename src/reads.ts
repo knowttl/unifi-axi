@@ -1,4 +1,4 @@
-import { parameterFlag, type Operation } from './catalogue.js';
+import { parameterFlag, requireOperationContract, type Operation } from './catalogue.js';
 import type { Profile } from './profiles.js';
 import { enumerate, type Page } from './paging.js';
 import { readJson, type PeerIdentity } from './transport.js';
@@ -18,12 +18,13 @@ const names: Record<string, string> = {
   'OP-044': 'vouchers', 'OP-047': 'voucher', 'OP-055': 'lags', 'OP-056': 'lag',
   'OP-057': 'mcLagDomains', 'OP-058': 'mcLagDomain', 'OP-059': 'switchStacks', 'OP-060': 'switchStack',
   'OP-061': 'trafficLists', 'OP-064': 'trafficList', 'OP-069': 'wifiBroadcasts', 'OP-072': 'wifiBroadcast',
+  'OP-074': 'guests', 'OP-075': 'guest',
 };
 
 export async function readOperation(profile: Profile, secret: string, operation: Operation,
   values: Record<string, string>, version: string, peer?: PeerIdentity, responseSecrets = false) {
   let path = operation.path;
-  const parameters = operation.contracts.find(contract => contract.version === version)!.parameters;
+  const parameters = requireOperationContract(operation, version).parameters;
   for (const parameter of parameters.filter(parameter => parameter.in === 'path')) {
     const flag = parameterFlag(parameter.name);
     const value = values[flag];
@@ -33,9 +34,16 @@ export async function readOperation(profile: Profile, secret: string, operation:
   const read = async (url: string, budget?: Parameters<typeof readJson>[3]) => {
     const result = await readJson(profile, secret, url, budget, peer);
     validateResponse(version, operation.id, result);
-    // Voucher codes are credentials; diagnostic error.code fields stay visible.
+    // Voucher codes and personal Wi-Fi passwords are credentials; diagnostic error.code fields stay visible.
     if (!responseSecrets && operation.id === 'OP-047') (result as RecordData).code = '[REDACTED]';
     if (!responseSecrets && operation.id === 'OP-044') for (const voucher of (result as { data: RecordData[] }).data) voucher.code = '[REDACTED]';
+    const redactGuestPassword = (guest: RecordData) => {
+      const personal = guest.personalWifiPassword as RecordData | undefined;
+      const field = 'password';
+      if (personal && typeof personal[field] === 'string') personal[field] = '[REDACTED]';
+    };
+    if (!responseSecrets && operation.id === 'OP-075') redactGuestPassword(result as RecordData);
+    if (!responseSecrets && operation.id === 'OP-074') for (const guest of (result as { data: RecordData[] }).data) redactGuestPassword(guest);
     return result as RecordData;
   };
   const name = names[operation.id]!;

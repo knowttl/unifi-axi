@@ -1,19 +1,39 @@
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { PrivateFiles } from './private-file.js';
 import { ToolError } from './security.js';
 import { writeOperations } from './catalogue.js';
 import type { VendorFailure } from './transport.js';
 
+function canonical(item: unknown): unknown {
+  if (Array.isArray(item)) return item.map(canonical);
+  if (item && typeof item === 'object') return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => [key, canonical(value)]));
+  return item;
+}
+
 export function digest(value: unknown): string {
-  function canonical(item: unknown): unknown {
-    if (Array.isArray(item)) return item.map(canonical);
-    if (item && typeof item === 'object') return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, value]) => [key, canonical(value)]));
-    return item;
-  }
   return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
+}
+
+export interface AckDigest {
+  salt: string;
+  hash: string;
+}
+
+const hash = /^[a-f0-9]{64}$/;
+
+export function saltedDigest(value: unknown): AckDigest {
+  const salt = randomBytes(32).toString('hex');
+  const digestHash = createHmac('sha256', Buffer.from(salt, 'hex')).update(JSON.stringify(canonical(value))).digest('hex');
+  return { salt, hash: digestHash };
+}
+
+export function matchesSaltedDigest(expected: AckDigest, value: unknown): boolean {
+  if (!hash.test(expected.salt) || !hash.test(expected.hash)) return false;
+  const actual = createHmac('sha256', Buffer.from(expected.salt, 'hex')).update(JSON.stringify(canonical(value))).digest();
+  return timingSafeEqual(actual, Buffer.from(expected.hash, 'hex'));
 }
 
 export interface Intent {
@@ -31,9 +51,9 @@ export interface Intent {
   bodyKeys: string[];
   selectors?: Record<string, string>;
   targets?: string[];
+  ackDigest?: AckDigest;
 }
 
-const hash = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function corrupt(): never { throw new ToolError('WRITE_JOURNAL_INVALID', 'Incomplete or corrupt request ownership. Never retry this ID with a mutation.'); }
 
@@ -79,9 +99,13 @@ export class WriteJournal {
         (value.selectors !== undefined && (!value.selectors || typeof value.selectors !== 'object' || Array.isArray(value.selectors) ||
           Object.entries(value.selectors).some(([key, item]) => !['source-firewall-zone-id', 'destination-firewall-zone-id'].includes(key) || typeof item !== 'string' || !uuid.test(item)))) ||
         (value.targets !== undefined && (!Array.isArray(value.targets) || value.targets.some(id => typeof id !== 'string' || !uuid.test(id)) || new Set(value.targets.map(id => id.toLowerCase())).size !== value.targets.length)) ||
-        (value.operation === 'OP-043' && value.targets === undefined) ||
+        (value.ackDigest !== undefined && (!value.ackDigest || typeof value.ackDigest !== 'object' || Array.isArray(value.ackDigest) ||
+          Object.keys(value.ackDigest).sort().join() !== 'hash,salt' ||
+          typeof value.ackDigest.salt !== 'string' || !hash.test(value.ackDigest.salt) ||
+          typeof value.ackDigest.hash !== 'string' || !hash.test(value.ackDigest.hash))) ||
+        (['OP-043', 'OP-076'].includes(value.operation) && value.targets === undefined) ||
         (value.operation === 'OP-045' && ['accepted', 'verified'].includes(value.outcome) && !value.targets?.length) ||
-        Object.keys(value).filter(key => !['selectors', 'targets', 'rejection'].includes(key)).sort().join() !== 'auditId,binding,bodyHash,bodyKeys,confirmation,identity,operation,outcome,site,target,version') return corrupt();
+        Object.keys(value).filter(key => !['selectors', 'targets', 'rejection', 'ackDigest'].includes(key)).sort().join() !== 'auditId,binding,bodyHash,bodyKeys,confirmation,identity,operation,outcome,site,target,version') return corrupt();
     value.site = value.site.toLowerCase();
     value.target = value.target?.toLowerCase() ?? null;
     return value;

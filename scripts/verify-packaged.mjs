@@ -35,6 +35,7 @@ const implemented = ['info', 'site list', 'country list', 'dpi application list'
   'firewall policy create', 'firewall policy order set', 'firewall policy delete', 'firewall policy patch', 'firewall policy update',
   'firewall zone create', 'firewall zone delete', 'firewall zone update', 'acl-rule create', 'acl-rule order set', 'acl-rule delete', 'acl-rule update',
   'wifi broadcast create', 'wifi broadcast update', 'wifi broadcast delete', 'hotspot voucher create', 'hotspot voucher delete', 'hotspot voucher delete-many',
+  'hotspot guest list', 'hotspot guest show', 'hotspot guest unauthorize-many', 'hotspot guest unauthorize', 'hotspot guest password issue', 'hotspot guest password revoke',
   'dns policy create', 'dns policy update', 'dns policy delete', 'traffic-list create', 'traffic-list update', 'traffic-list delete'];
 const expectedStatus = command => implemented.includes(command) ? 'implemented' : 'not-implemented';
 const detail = ['network update', 'firewall policy order set', 'firewall policy delete', 'firewall policy patch', 'firewall policy update',
@@ -43,7 +44,8 @@ const detail = ['network update', 'firewall policy order set', 'firewall policy 
   'firewall zone delete', 'firewall zone update', 'acl-rule delete', 'acl-rule update',
   'network delete', 'device show', 'device statistics latest', 'client show', 'network show', 'network references',
   'acl-rule show', 'dns policy show', 'firewall policy order show', 'firewall policy show', 'firewall zone show',
-  'hotspot voucher show', 'switching lag show', 'switching mc-lag-domain show', 'switching switch-stack show',
+  'hotspot voucher show', 'hotspot guest show', 'hotspot guest unauthorize-many', 'hotspot guest unauthorize',
+  'hotspot guest password issue', 'hotspot guest password revoke', 'switching lag show', 'switching mc-lag-domain show', 'switching switch-stack show',
   'traffic-list show', 'wifi broadcast show', 'wifi broadcast update', 'wifi broadcast delete', 'hotspot voucher delete', 'hotspot voucher delete-many'];
 const pnpmScript = process.env.npm_execpath;
 assert.ok(pnpmScript, 'Run this entry through pnpm verify:packaged');
@@ -146,8 +148,8 @@ try {
   }
 
   const discovery = decode(cli(['commands']));
-  assert.equal(discovery.count, 73);
-  assert.deepEqual(discovery.commands, expected.map(({ id, command, effect }) => ({ id, command, effect, status: expectedStatus(command) })));
+  assert.equal(discovery.count, expected.length);
+  assert.deepEqual(discovery.commands, expected.map(({ id, command, effect, versions }) => ({ id, command, effect, status: expectedStatus(command), versions })));
   const top = decode(cli(['--help']));
   assert.deepEqual(top.examples, ['unifi-axi commands', 'unifi-axi info --help', 'unifi-axi auth status']);
   assert.deepEqual(top.commands.filter(entry => entry.command === 'info'), [{ command: 'info', status: 'implemented' }]);
@@ -158,6 +160,7 @@ try {
     assert.equal(help.effect, operation.effect);
     assert.equal(help.method, operation.method);
     assert.equal(help.path, operation.path);
+    assert.deepEqual(help.versions, operation.versions);
     assert.equal(help.status, expectedStatus(operation.command));
     assert.deepEqual(help.examples[0], `unifi-axi ${operation.command} --help`);
     const unfinished = decode(await cliAsync(words, detail.includes(operation.command) ? 2 : 1, { UNIFI_AXI_ORIGIN: 'https://127.0.0.1:9' }));
@@ -166,7 +169,7 @@ try {
     assert.equal(unknown.error.code, 'UNKNOWN_FLAG');
     assert.equal(unknown.help[0].includes('--help'), true);
     return { task: 'B1.1', acceptance: 'STEP-B1.1', operation: operation.id,
-      version: Object.keys(contractVersions), variant: null, direction: 'static-discovery', status: 'passed' };
+      version: operation.versions, variant: null, direction: 'static-discovery', status: 'passed' };
   });
   for (const entry of top.commands.filter(entry => !expected.some(operation => operation.command === entry.command))) {
     const words = entry.command.split(' ');
@@ -210,8 +213,8 @@ try {
     "import {catalogue} from '@knowttl/unifi-axi/catalogue';import capabilities from '@knowttl/unifi-axi/capabilities' with {type:'json'};import {readFileSync} from 'node:fs';const skill=readFileSync(new URL(import.meta.resolve('@knowttl/unifi-axi/skill')),'utf8');console.log(JSON.stringify({catalogue,capabilities,skill}));"], { cwd: prefix, env }).stdout);
   verifyIntegrations({ cli, temporary, user, guard, executable });
   assert.equal(metadata.capabilities.stage, 'B4.11', 'Packaged capabilities identify the current implementation stage');
-  assert.deepEqual(metadata.catalogue.map(({ id, command, vendorOperationId, method, path, effect }) =>
-    ({ id, command, vendorOperationId, method, path, effect })), expected);
+  assert.deepEqual(metadata.catalogue.map(({ id, command, vendorOperationId, method, path, effect, contracts }) =>
+    ({ id, command, vendorOperationId, method, path, effect, versions: contracts.map(entry => entry.version) })), expected);
   assert.deepEqual(metadata.capabilities.operations, metadata.catalogue, 'Generated metadata must match the public catalogue');
   const skillRows = metadata.skill.split('\n').filter(line => line.startsWith('| ') && !line.startsWith('| Command'))
     .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
@@ -222,16 +225,21 @@ try {
     const pairs = Object.entries(contract.paths).flatMap(([path, methods]) => Object.entries(methods)
       .map(([method, value]) => ({ method: method.toUpperCase(), path, vendorOperationId: value.operationId })));
     const byOperation = (a, b) => a.vendorOperationId.localeCompare(b.vendorOperationId);
-    const uncatalogued = { '11.1.61': ['getGuest', 'getGuests', 'issuePersonalWifiPassword', 'revokePersonalWifiPassword', 'unauthorizeGuest', 'unauthorizeGuests'] }[version] ?? [];
-    assert.deepEqual(pairs.filter(pair => !uncatalogued.includes(pair.vendorOperationId)).toSorted(byOperation),
-      expected.map(({ method, path, vendorOperationId }) => ({ method, path, vendorOperationId })).toSorted(byOperation));
-    assert.deepEqual(pairs.filter(pair => uncatalogued.includes(pair.vendorOperationId)).map(pair => pair.vendorOperationId).toSorted(), uncatalogued);
+    const versionExpected = expected.filter(entry => entry.versions.includes(version));
+    assert.equal(versionExpected.length, version === '11.1.61' ? 79 : 73, `Expected operation count for ${version}`);
+    assert.deepEqual(pairs.toSorted(byOperation),
+      versionExpected.map(({ method, path, vendorOperationId }) => ({ method, path, vendorOperationId })).toSorted(byOperation));
     for (const operation of metadata.catalogue) {
-      const source = contract.paths[operation.path][operation.method.toLowerCase()];
+      const source = contract.paths[operation.path]?.[operation.method.toLowerCase()];
       const retained = operation.contracts.find(entry => entry.version === version);
-      assert.deepEqual(retained.parameters, source.parameters ?? []);
-      assert.deepEqual(retained.requestBody, source.requestBody);
-      assert.deepEqual(retained.responses, source.responses);
+      if (source) {
+        assert.ok(retained, `Missing ${operation.id} contract for ${version}`);
+        assert.deepEqual(retained.parameters, source.parameters ?? []);
+        assert.deepEqual(retained.requestBody, source.requestBody);
+        assert.deepEqual(retained.responses, source.responses);
+      } else {
+        assert.equal(retained, undefined, `Unexpected ${operation.id} contract for ${version}`);
+      }
     }
   }
 
@@ -250,7 +258,7 @@ try {
     timings[flag] = { floorMedianMs: median(floor), versionMedianMs: median(version), ratio: median(version) / median(floor) };
     assert.ok(timings[flag].ratio <= 2, `${flag} must remain within twice this host's bare Node median: ${JSON.stringify(timings[flag])}`);
   }
-  assert.equal(new Set(rows.map(row => row.operation)).size, 73, 'No duplicate or missing results');
+  assert.equal(new Set(rows.map(row => row.operation)).size, expected.length, 'No duplicate or missing results');
   if (args[1] !== 'B1.1') rows.push(...await verifyCredentials({ executable, installed, temporary, guard,
     env: { ...env, NODE_COMPILE_CACHE: join(temporary, 'compile-cache') },
     journey: args[1] !== 'B1.2', writeTask: args[1] === undefined || args[1] === 'B4.11' ? 'all' : /B[34]\./.test(args[1]) ? args[1] : undefined }));
@@ -279,6 +287,7 @@ try {
       policyWrites: sha(readFileSync(join(root, 'test/policy-writes.ts'))),
       dnsTraffic: sha(readFileSync(join(root, 'test/dns-traffic-fixtures.ts'))),
       wifiVouchers: sha(readFileSync(join(root, 'test/wifi-vouchers.ts'))),
+      hotspotGuests: sha(readFileSync(join(root, 'test/hotspot-guests.ts'))),
       guestDevices: sha(readFileSync(join(root, 'test/guest-devices.ts'))),
       bodyless: sha(readFileSync(join(root, 'test/bodyless.ts'))),
       variantCoverage: sha(readFileSync(join(root, 'test/variant-coverage.ts'))),

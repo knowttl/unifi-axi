@@ -2,10 +2,30 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import { PrivateFiles } from '../dist/private-file.js';
 import { Profiles, validateProfile } from '../dist/profiles.js';
 import { Redactor } from '../dist/security.js';
+
+class ObservedFiles extends PrivateFiles {
+  synced = [];
+  failAt;
+
+  constructor() {
+    super(process.platform, () => {});
+  }
+
+  async syncDirectory(path) {
+    this.synced.push(path);
+    if (path === this.failAt) throw new Error('synthetic ancestor sync failure');
+    if (process.platform === 'win32') {
+      // Confirm the native limitation, then let the traversal exercise its durability bookkeeping.
+      await assert.rejects(super.syncDirectory(path), { code: 'WRITE_UNSUPPORTED' });
+    } else {
+      await super.syncDirectory(path);
+    }
+  }
+}
 
 for (const { name, relative, exclusive, flushed } of [
   { name: 'new directory chain', relative: ['new', 'leaf'], exclusive: false,
@@ -14,46 +34,31 @@ for (const { name, relative, exclusive, flushed } of [
   { name: 'exclusive claim', relative: ['leaf'], exclusive: true,
     flushed: [['leaf'], []] },
 ]) {
-  test(`Private directory sync covers ${name} without flushing unrelated ancestors`, { skip: process.platform === 'win32' }, async () => {
+  test(`Private directory sync covers ${name} without flushing unrelated ancestors`, async () => {
     const root = await mkdtemp(join(tmpdir(), 'unifi-directory-sync-'));
-    const synced = [];
-    class ObservedFiles extends PrivateFiles {
-      async syncDirectory(path) {
-        synced.push(path);
-        await super.syncDirectory(path);
-      }
-    }
     try {
       const files = new ObservedFiles();
       await files.directory(root);
-      assert.equal(synced.at(-1), '/', 'Initial directory setup persists ancestors through the filesystem root');
-      synced.length = 0;
+      assert.equal(files.synced.at(-1), parse(root).root, 'Initial directory setup persists ancestors through the filesystem root');
+      files.synced.length = 0;
       await files.directory(join(root, ...relative), exclusive);
-      assert.deepEqual(synced, flushed.map(parts => join(root, ...parts)));
+      assert.deepEqual(files.synced, flushed.map(parts => join(root, ...parts)));
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 }
 
-test('Failed directory sync leaves ancestor durability unconfirmed', { skip: process.platform === 'win32' }, async () => {
+test('Failed directory sync leaves ancestor durability unconfirmed', async () => {
   const root = await mkdtemp(join(tmpdir(), 'unifi-directory-sync-'));
-  const synced = [];
-  let fail = true;
-  class ObservedFiles extends PrivateFiles {
-    async syncDirectory(path) {
-      synced.push(path);
-      if (path === root && fail) throw new Error('synthetic ancestor sync failure');
-      await super.syncDirectory(path);
-    }
-  }
   try {
     const files = new ObservedFiles();
     const path = join(root, 'leaf');
+    files.failAt = root;
     await assert.rejects(files.directory(path), { message: 'synthetic ancestor sync failure' });
-    fail = false;
-    synced.length = 0;
+    files.failAt = undefined;
+    files.synced.length = 0;
     await files.directory(path);
-    assert.equal(synced[0], path);
-    assert.equal(synced.at(-1), '/', 'A failed flush cannot justify skipping ancestors on retry');
+    assert.equal(files.synced[0], path);
+    assert.equal(files.synced.at(-1), parse(root).root, 'A failed flush cannot justify skipping ancestors on retry');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

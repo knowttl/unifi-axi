@@ -31,17 +31,13 @@ function command(bin: string, args: string[], cwd = root, commandEnv: NodeJS.Pro
   assert.equal(existsSync(networkLog), false, 'Package contract must not attempt network access');
   const output = result.stdout + result.stderr;
   if (result.status !== 0 && output.includes('ERR_PNPM_NO_OFFLINE_META')) {
-    assert.fail(`Restore the pnpm offline metadata cache before packing. Copy the missing mirror entry below from a populated cache and rerun pnpm verify:package-contract.\n${output}`);
+    assert.fail(`Restore the pnpm offline metadata cache before packing. Run pnpm check:prepare with registry access, then rerun pnpm verify:package-contract.\n${output}`);
   }
   assert.equal(result.status, 0, output);
   return result.stdout;
 }
 
-try {
-  const probe = join(temporary, 'metadata');
-  mkdirSync(probe);
-  const dependencies = Object.entries(source.dependencies).map(([name, version]) => `${name}@${version}`);
-  command(process.execPath, [pnpm, '--dir', probe, 'add', '--offline', '--ignore-scripts', '--lockfile-only', ...dependencies], root, packageEnv);
+function verifyPackage(pnpm: string) {
   mkdirSync(prefix);
   command(process.execPath, [pnpm, 'pack', '--pack-destination', temporary], root, packageEnv);
   const archives = readdirSync(temporary).filter(file => file.endsWith('.tgz'));
@@ -100,6 +96,19 @@ try {
     assert.match(readFileSync(new URL(import.meta.resolve('@knowttl/unifi-axi/skill')), 'utf8'), /name: unifi-axi/);
   `], prefix);
   console.log('Package contract passed (offline tarball, launcher and exports)');
+}
+
+try {
+  const probe = join(temporary, 'metadata');
+  mkdirSync(probe);
+  const dependencies = Object.entries(source.dependencies).map(([name, version]) => `${name}@${version}`);
+  const args = [pnpm, '--dir', probe, 'add', '--ignore-scripts', '--lockfile-only', ...dependencies];
+  if (process.argv[2] === '--prepare') {
+    command(process.execPath, args, root, process.env);
+  } else {
+    command(process.execPath, [...args, '--offline'], root, packageEnv);
+    verifyPackage(pnpm);
+  }
 } finally {
   rmSync(temporary, { recursive: true, force: true });
 }

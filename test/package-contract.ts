@@ -20,18 +20,28 @@ const packageEnv = {
 const env = { ...packageEnv, HOME: temporary, XDG_CONFIG_HOME: temporary };
 const pnpm = process.env.npm_execpath;
 assert.ok(pnpm, 'Run through pnpm verify:package-contract');
-const source = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
+const source = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+  version: string; dependencies: Record<string, string>;
+};
 
 function command(bin: string, args: string[], cwd = root, commandEnv: NodeJS.ProcessEnv = env): string {
   const result = spawnSync(bin, args, { cwd, env: commandEnv, encoding: 'utf8', timeout: 20_000 });
   assert.ifError(result.error);
   assert.equal(result.signal, null, result.stderr);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(existsSync(networkLog), false, 'Package contract must not attempt network access');
+  const output = result.stdout + result.stderr;
+  if (result.status !== 0 && output.includes('ERR_PNPM_NO_OFFLINE_META')) {
+    assert.fail(`Restore the pnpm offline metadata cache before packing. Copy the missing mirror entry below from a populated cache and rerun pnpm verify:package-contract.\n${output}`);
+  }
+  assert.equal(result.status, 0, output);
   return result.stdout;
 }
 
 try {
+  const probe = join(temporary, 'metadata');
+  mkdirSync(probe);
+  const dependencies = Object.entries(source.dependencies).map(([name, version]) => `${name}@${version}`);
+  command(process.execPath, [pnpm, '--dir', probe, 'add', '--offline', '--ignore-scripts', '--lockfile-only', ...dependencies], root, packageEnv);
   mkdirSync(prefix);
   command(process.execPath, [pnpm, 'pack', '--pack-destination', temporary], root, packageEnv);
   const archives = readdirSync(temporary).filter(file => file.endsWith('.tgz'));

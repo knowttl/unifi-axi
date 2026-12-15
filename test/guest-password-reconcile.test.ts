@@ -127,7 +127,7 @@ async function setupFixture(t: test.TestContext, options: {
   const configDir = join(caseDir, 'config');
   const journalDir = join(caseDir, 'journal');
   mkdirSync(configDir, { mode: 0o700 });
-  mkdirSync(journalDir, { mode: 0o700 });
+  if (process.platform !== 'win32') mkdirSync(journalDir, { mode: 0o700 });
 
   const previousLog = process.env.UNIFI_AXI_WRITE_LOG;
   const previousKey = process.env[envKey];
@@ -161,33 +161,48 @@ async function setupFixture(t: test.TestContext, options: {
       },
     },
   }), { mode: 0o600 });
-  const profiles = new profilesMod.Profiles(configFile);
+  const { PrivateFiles } = await import('../dist/private-file.js');
+  const profiles = new profilesMod.Profiles(configFile, process.platform === 'win32'
+    ? new PrivateFiles('win32', (path, action) => {
+      assert.equal(path, configFile);
+      assert.equal(action, 'verify');
+    }) : undefined);
 
+  const redactor = new securityMod.Redactor();
   return {
     profiles,
+    redactor,
+    async assertWindowsRefusal(execution: Promise<unknown>, requestId: string) {
+      await assert.rejects(execution, { code: 'WRITE_UNSUPPORTED' });
+      await assert.rejects(writesMod.inspectWrite(profiles, 'lab', redactor, requestId, true), { code: 'WRITE_NOT_FOUND' });
+      assert.equal(postCount, 0);
+      assert.equal(existsSync(journalDir), false);
+    },
     journalDir,
     setPersonal: (next: Row | undefined) => { currentPersonal = next; },
     postCount: () => postCount,
   };
 }
 
-if (process.platform !== 'win32') test('write reconcile retains accepted when guest read-back retains stale personal Wi-Fi credential and verifies once updated', async (t) => {
+test('write reconcile retains accepted when guest read-back retains stale personal Wi-Fi credential and verifies once updated', async (t) => {
   const fixture = await setupFixture(t, {
     initialPersonal: { chosenByGuest: false, ssid: 'Hotel Guests', [secretKey]: oldSecret },
     postResponse: () => ({ chosenByGuest: false, ssid: 'Hotel Guests', [secretKey]: newSecret }),
   });
   const op = catalogueMod.catalogue.find(item => item.id === 'OP-078')!;
-  const redactor = new securityMod.Redactor();
+  const { redactor } = fixture;
 
   const preview = await writesMod.writeOperation(fixture.profiles, 'lab', redactor, op, { 'guest-id': guestId }, false) as {
     preview: { confirmation: string };
   };
   const requestId = 'stale-readback-reconcile';
-  const executed = await writesMod.writeOperation(fixture.profiles, 'lab', redactor, op, {
+  const execution = writesMod.writeOperation(fixture.profiles, 'lab', redactor, op, {
     'guest-id': guestId,
     confirm: preview.preview.confirmation,
     'request-id': requestId,
-  }, true) as { write: { outcome: string } };
+  }, true);
+  if (process.platform === 'win32') return fixture.assertWindowsRefusal(execution, requestId);
+  const executed = await execution as { write: { outcome: string } };
 
   assert.equal(executed.write.outcome, 'accepted', 'Initial execute stays accepted while read-back retains old credential');
   assert.equal(fixture.postCount(), 1);
@@ -229,23 +244,25 @@ if (process.platform !== 'win32') test('write reconcile retains accepted when gu
   assert.equal(fixture.postCount(), 1);
 });
 
-if (process.platform !== 'win32') test('write reconcile retains accepted when OP-078 acknowledgement omitted credential so no durable digest exists', async (t) => {
+test('write reconcile retains accepted when OP-078 acknowledgement omitted credential so no durable digest exists', async (t) => {
   const fixture = await setupFixture(t, {
     initialPersonal: { chosenByGuest: false, ssid: 'Hotel Guests', [secretKey]: oldSecret },
     postResponse: () => ({ chosenByGuest: false, ssid: 'Hotel Guests' }),
   });
   const op = catalogueMod.catalogue.find(item => item.id === 'OP-078')!;
-  const redactor = new securityMod.Redactor();
+  const { redactor } = fixture;
 
   const preview = await writesMod.writeOperation(fixture.profiles, 'lab', redactor, op, { 'guest-id': guestId }, false) as {
     preview: { confirmation: string };
   };
   const requestId = 'no-digest-reconcile';
-  const executed = await writesMod.writeOperation(fixture.profiles, 'lab', redactor, op, {
+  const execution = writesMod.writeOperation(fixture.profiles, 'lab', redactor, op, {
     'guest-id': guestId,
     confirm: preview.preview.confirmation,
     'request-id': requestId,
-  }, true) as { write: { outcome: string } };
+  }, true);
+  if (process.platform === 'win32') return fixture.assertWindowsRefusal(execution, requestId);
+  const executed = await execution as { write: { outcome: string } };
   assert.equal(executed.write.outcome, 'accepted');
 
   const reconciled = await writesMod.inspectWrite(fixture.profiles, 'lab', redactor, requestId, true) as {

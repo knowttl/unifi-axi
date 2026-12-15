@@ -7,17 +7,27 @@ import ts from 'typescript';
 function conditionalRegistrations(file) {
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
   const names = new Set();
-  for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== 'node:test') continue;
-    const clause = statement.importClause;
-    if (clause?.name) names.add(clause.name.text);
-    const bindings = clause?.namedBindings;
-    if (bindings && ts.isNamedImports(bindings)) {
+  function addBindings(bindings) {
+    if (!bindings) return;
+    if (ts.isNamespaceImport(bindings)) names.add(bindings.name.text);
+    else if (ts.isIdentifier(bindings)) names.add(bindings.text);
+    else if (ts.isNamedImports(bindings) || ts.isObjectBindingPattern(bindings)) {
       for (const { name, propertyName } of bindings.elements) {
         if (['test', 'it', 'suite', 'describe', 'default'].includes((propertyName ?? name).text)) names.add(name.text);
       }
     }
-    if (bindings && ts.isNamespaceImport(bindings)) names.add(bindings.name.text);
+  }
+  for (const statement of source.statements) {
+    if (ts.isImportDeclaration(statement) && statement.moduleSpecifier.text === 'node:test') {
+      addBindings(statement.importClause?.name);
+      addBindings(statement.importClause?.namedBindings);
+    }
+    if (ts.isVariableStatement(statement)) {
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (initializer && ts.isCallExpression(initializer) && initializer.expression.text === 'require' &&
+            initializer.arguments[0]?.text === 'node:test') addBindings(name);
+      }
+    }
   }
   const violations = [];
   function visit(node, conditional = false) {

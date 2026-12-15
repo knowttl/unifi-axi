@@ -11,6 +11,8 @@ import { foundationWrites, inspectWrite, writeOperation } from './writes.js';
 import { exportResponse, secretReads } from './secret-output.js';
 import { UpstreamError } from './transport.js';
 import { contractValidator } from './validation.js';
+import { findInternalOperation, internalCatalogue, internalExamplesFor, internalReadOperations, internalWriteOperations, type InternalOperation } from './internal-catalogue.js';
+import { readInternalOperation, writeInternalOperation } from './internal-api.js';
 
 const auxiliary = [
   { command: 'commands', summary: 'List all documented vendor commands', status: 'implemented' },
@@ -30,8 +32,20 @@ interface Flag {
   schema?: Parameter['schema'];
 }
 
-function flagsFor(operation?: Operation): Flag[] {
+function flagsFor(operation?: Operation, internalOp?: InternalOperation): Flag[] {
   const flags: Flag[] = [{ name: 'help', type: 'switch', required: false }];
+  if (internalOp) {
+    flags.push({ name: 'profile', type: 'string', required: false }, { name: 'config', type: 'string', required: false });
+    for (const flag of internalOp.flags) {
+      flags.push({ name: flag.name, type: flag.type, required: flag.required, default: flag.default });
+    }
+    if (internalOp.effect === 'read') flags.push({ name: 'full', type: 'switch', required: false });
+    if (internalOp.effect === 'write') {
+      flags.push({ name: 'execute', type: 'switch', required: false },
+        { name: 'confirm', type: 'string', required: false }, { name: 'request-id', type: 'string', required: false });
+    }
+    return flags;
+  }
   if (!operation) return flags;
   flags.push({ name: 'profile', type: 'string', required: false }, { name: 'config', type: 'string', required: false });
   if (secretReads.has(operation.id) || ['OP-045', 'OP-070', 'OP-073', 'OP-078'].includes(operation.id)) flags.push({ name: 'secret-output', type: 'string', required: false });
@@ -63,12 +77,13 @@ export async function main(args: string[]): Promise<number> {
   const words = firstFlag < 0 ? args : args.slice(0, firstFlag);
   const command = words.join(' ');
   const operation = catalogue.find(entry => entry.command === command);
+  const internalOp = findInternalOperation(command);
   const extra = auxiliary.find(entry => entry.command === command);
-  const children = [...catalogue, ...auxiliary].filter(entry => entry.command.startsWith(`${command} `));
-  if (command && !operation && !extra && children.length === 0) {
+  const children = [...catalogue, ...internalCatalogue, ...auxiliary].filter(entry => entry.command.startsWith(`${command} `));
+  if (command && !operation && !internalOp && !extra && children.length === 0) {
     return output({ error: { code: 'UNKNOWN_COMMAND', message: 'Unknown command.' }, help: ['unifi-axi commands', 'unifi-axi --help'] }, 2);
   }
-  const flags = flagsFor(operation);
+  const flags = flagsFor(operation, internalOp);
   if (['', 'doctor', 'auth status', 'profile list', 'profile configure', 'config path', 'write show', 'write reconcile'].includes(command)) {
     flags.push({ name: 'config', type: 'string', required: false }, { name: 'profile', type: 'string', required: false });
   }
@@ -112,6 +127,30 @@ export async function main(args: string[]): Promise<number> {
   }
 
   if (seen.has('help')) {
+    if (internalOp) {
+      return output({
+        command,
+        summary: internalOp.summary,
+        status: internalOp.status,
+        apiSurface: internalOp.apiSurface,
+        effect: internalOp.effect,
+        method: internalOp.method,
+        path: internalOp.path,
+        versions: [...internalOp.versions],
+        optIn: 'Disabled by default. Requires profile internalApi.enabled: true (plus internalApi.allowWrites: true and exact operation grants for writes).',
+        permission: 'Local Integration API key against internal controller endpoint; opt-in only.',
+        output: internalOp.effect === 'write'
+          ? 'Preview by default. Execution requires internalApi opt-in, exact grants, matching confirmation and a stable request ID.'
+          : 'Validated internal API read data with explicit apiSurface: internal metadata.',
+        ...(internalOp.requiresBodyFile ? {
+          bodyFile: 'JSON request bodies must be owner-only files (chmod 600 on POSIX; protected ACL on Windows).',
+        } : {}),
+        flags: flags.map(({ name, type, required, default: fallback }) => ({
+          name: `--${name}`, type, required, default: fallback ?? null,
+        })),
+        examples: internalExamplesFor(internalOp),
+      });
+    }
     if (operation) {
       return output({ command, summary: operation.summary, status: operation.status,
         effect: operation.effect, method: operation.method, path: operation.path,
@@ -135,7 +174,7 @@ export async function main(args: string[]): Promise<number> {
       ...(extra ? { summary: extra.summary, status: extra.status } : {}),
       flags: flags.map(flag => `--${flag.name}${flag.type === 'switch' ? '' : ' <value>'}`),
       commands: command ? children.map(({ command, status }) => ({ command, status })) :
-        [...auxiliary, ...catalogue].map(({ command, status }) => ({ command, status })),
+        [...auxiliary, ...catalogue, ...internalCatalogue].map(({ command, status }) => ({ command, status })),
       examples: command === 'setup' ? ['unifi-axi setup --app claude --directory <absolute-path> --profile <name>',
         'unifi-axi setup --app claude --directory <absolute-path> --profile <name> --execute --confirm <digest>'] : command === 'doctor' ? ['unifi-axi doctor', 'unifi-axi doctor --profile <name>', 'unifi-axi doctor --config <absolute-path>'] :
         ['unifi-axi commands', 'unifi-axi info --help', 'unifi-axi auth status'] });
@@ -160,9 +199,68 @@ export async function main(args: string[]): Promise<number> {
       help: ['unifi-axi setup --help'] }, 1);
     }
   }
-  if ((operation && (readOperations.has(operation.id) || foundationWrites.has(operation.id))) || ['write show', 'write reconcile'].includes(command)) {
+  if ((operation && (readOperations.has(operation.id) || foundationWrites.has(operation.id))) || internalOp || ['write show', 'write reconcile'].includes(command)) {
     const missing = flags.find(flag => flag.required && flag.name !== 'site' && !values[flag.name]);
     if (missing) return usage('INVALID_ARGUMENT', `--${missing.name} is required.`, flags);
+  }
+  if (internalOp && internalWriteOperations.has(internalOp.id)) {
+    const redactor = new Redactor();
+    try {
+      const profiles = new Profiles(configPath(values.config));
+      const result = await writeInternalOperation(profiles, values.profile, redactor, internalOp, values, seen.has('execute'));
+      console.log(redactor.text(encode(redactor.payload(result) as Parameters<typeof encode>[0])));
+      return 'error' in result ? 1 : 0;
+    } catch (error) {
+      const known = error instanceof ToolError;
+      console.log(redactor.text(encode({
+        apiSurface: 'internal',
+        error: {
+          code: known ? error.code : 'WRITE_FAILED',
+          message: known ? error.message : 'Unable to persist or inspect private write ownership. No automatic retry is permitted.',
+        },
+        ...(error instanceof UpstreamError ? { upstream: error.upstream, help: [`unifi-axi ${command} --help`] } : {}),
+      })));
+      return 1;
+    }
+  }
+  if (internalOp && internalReadOperations.has(internalOp.id)) {
+    const redactor = new Redactor();
+    try {
+      const profiles = new Profiles(configPath(values.config));
+      const result = await readInternalOperation(profiles, values.profile, redactor, internalOp, values, seen.has('all'));
+      const truncated: { path: string; originalSize: number }[] = [];
+      const bound = (item: unknown, path: string): unknown => {
+        if (typeof item === 'string' && item.length > 1000 && !seen.has('full')) {
+          truncated.push({ path, originalSize: item.length });
+          return `${item.slice(0, 1000)}...`;
+        }
+        if (Array.isArray(item)) return item.map((entry, index) => bound(entry, `${path}/${index}`));
+        if (item && typeof item === 'object') return Object.fromEntries(Object.entries(item).map(([key, entry]) => [key, bound(entry, `${path}/${key}`)]));
+        return item;
+      };
+      const payload = bound(redactor.payload(result), '') as Record<string, unknown>;
+      if (truncated.length) {
+        const quote = (value: string) => /^[\w./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+        payload.textTruncation = {
+          fields: truncated,
+          fullCommand: `unifi-axi ${args.map(quote).join(' ')} --full`.replace('  ', ' '),
+        };
+      }
+      console.log(redactor.text(encode(payload as Parameters<typeof encode>[0])));
+      return 0;
+    } catch (error) {
+      const known = error instanceof ToolError;
+      console.log(redactor.text(encode({
+        apiSurface: 'internal',
+        error: {
+          code: known ? error.code : 'CONFIG_INVALID',
+          message: known ? error.message : 'Unable to execute internal API read.',
+        },
+        ...(error instanceof UpstreamError ? { upstream: error.upstream } : {}),
+        help: [`unifi-axi ${command} --help`],
+      })));
+      return 1;
+    }
   }
   if ((operation && foundationWrites.has(operation.id)) || ['write show', 'write reconcile'].includes(command)) {
     const redactor = new Redactor();

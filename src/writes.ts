@@ -12,6 +12,8 @@ import { digest, matchesSaltedDigest, saltedDigest, WriteJournal, type Intent } 
 import { PrivateFiles } from './private-file.js';
 import { isAbsolute } from 'node:path';
 import { responseSecrets } from './secret-output.js';
+import { internalWriteOperations } from './internal-catalogue.js';
+import { inspectInternalWrite } from './internal-api.js';
 
 const escape = (value: string) => value.replaceAll('~', '~0').replaceAll('/', '~1');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -447,6 +449,11 @@ export async function writeOperation(profiles: Profiles, explicit: string | unde
 
 export async function inspectWrite(profiles: Profiles, explicit: string | undefined, redactor: Redactor,
   requestId: string, reconcile: boolean) {
+  const selected = await profiles.select(explicit);
+  const peek = await new WriteJournal(profiles.path, selected.name, requestId).read();
+  if (peek && internalWriteOperations.has(peek.operation)) {
+    return inspectInternalWrite(profiles, explicit, redactor, requestId, reconcile);
+  }
   const ctx = await context(profiles, explicit, redactor);
   const journal = new WriteJournal(profiles.path, ctx.selected.name, requestId);
   const record = await journal.read();

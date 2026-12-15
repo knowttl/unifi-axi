@@ -225,6 +225,17 @@ Keep all certificate verification enabled, then check the profile with `unifi-ax
   HTTP 401 is never retried, 429 retries only with an exact `Retry-After` of 0, 1 or 2 seconds, and redirects are refused.
   Mutations are never retried by transport.
 
+## UI Coverage Ledger and Opt-In Internal API Adapter
+
+`docs/ui-coverage-ledger.json` tracks UniFi Network 11.1 UI setting areas (`clients-dhcp`, `networks`, `wifi`, `firewall`, `acl`, `dns`, `traffic-lists`, `vouchers`, `hotspot-guests`, `switch-ports-profiles`, `routing-port-forwards`, `device-radio`, `wan-vpn-radius`, and `site-security-system`) mapped to `official`, `internal`, or `gap` surfaces. CI (`test/ui-coverage-ledger.test.ts`) fails on undocumented drift between the ledger, `src/commands.json`, and the internal command registry.
+
+Official-only mode is the default. Settings absent from Ubiquiti's official Integration API — starting with DHCP fixed IP reservations (`client reservation list`, `show`, `set`, and `clear` over `/proxy/network/api/s/{site}/rest/user`) — are isolated behind an opt-in internal API adapter:
+
+- Disabled by default (`INTERNAL_API_DISABLED` before any network call). Enable per profile with `"internalApi": { "enabled": true }` for reads, plus `"allowWrites": true` and exact operation grants (`"setClientReservation"`, `"clearClientReservation"`) for writes. `UNIFI_AXI_READ_ONLY=1` overrides all writes.
+- Every internal response includes explicit `apiSurface: internal` metadata and never mixes with `/proxy/network/integration` calls.
+- Schemas are version-pinned (`src/internal-schemas-11.1.61.json`); unpinned controller versions fail closed with `UNVERIFIED_API_VERSION`.
+- Internal writes enforce the same safety invariants as official writes: preview-first, exact confirmation binding, pre-send drift check, durable `WriteJournal` ownership (`write show` / `write reconcile`), no mutation retries, secret redaction, and read-back verification.
+
 ## Limitations
 
 - The catalogue covers the shipped 10.6.109, 11.0.97 and 11.1.61 contracts, listed in `src/contract-versions.json`.
@@ -232,7 +243,7 @@ Keep all certificate verification enabled, then check the profile with `unifi-ax
 - Known vendor contract conflicts are blocked rather than normalized, for example all 11.0.97 and 11.1.61 device reads fail with `CONTRACT_CONFLICT` (CF-007), and unknown named firewall protocols are refused.
   The conflict registry is `src/contract-conflicts.json` and the reviewed resolutions are in `src/normalization-ledger.json`.
 - WAN, VPN and RADIUS changes, UniFi OS backup and restore, firmware upgrades and administrator management are absent from the vendor contracts.
-  SSH and undocumented endpoints are excluded.
+  SSH is excluded, and internal controller endpoints are disabled by default unless explicitly opted in per profile (`internalApi.enabled: true`).
 - The vendor offers no atomic conditional write, so concurrent changes can still occur after the final pre-dispatch read.
 - All 32 live mutation probes remain unrun.
   Verification uses local synthetic controllers only and performs no router reads or writes.

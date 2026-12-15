@@ -22,6 +22,7 @@ test('package contract reports missing offline metadata before packing', t => {
   const output = result.stdout + result.stderr;
   assert.equal(result.status, 1, output);
   assert.match(output, /ERR_PNPM_NO_OFFLINE_META/);
+  assert.match(output, /unifi-axi-contract-.*metadata/);
   assert.ok(output.includes(cache), output);
   assert.match(output, /Restore the pnpm offline metadata cache before packing/);
 });

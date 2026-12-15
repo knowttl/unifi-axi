@@ -258,12 +258,14 @@ Use Node 24.14.0 and pnpm 10.34.6, as pinned in this checkout.
 There are no install hooks or telemetry.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm build
+pnpm check:prepare
 pnpm check
 ```
 
-`pnpm check` runs strict types, lint, the package-contract check, the packaged verification suite, versioned contract checks and private-file, paging, transport, variant-coverage Artium proof cleanup tests and the retired-gate guard.
+Run `pnpm check:prepare` with registry access on a new host or after dependency changes.
+It installs from the frozen lockfile and resolves runtime dependencies in a temporary directory to cache metadata for the offline package install.
+`pnpm check` installs offline from the frozen lockfile, builds before type checking, then runs lint, package and contract checks, and Node tests.
+`pnpm test:node` discovers new `*.test.*` files under `test/` and rejects skipped tests on Linux.
 `pnpm verify:package-contract` packs and installs offline, checks the published file list, rejects private keys and local build paths, and smoke-tests the installed launcher and exports without an external fixture.
 Both `pnpm test` and `pnpm check` enforce that package contract with outbound network denied.
 `pnpm verify:packaged -- --task <id>` runs the selected checks against the built, packed and installed executable.

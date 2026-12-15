@@ -14,7 +14,7 @@ for (const { name, relative, exclusive, flushed } of [
   { name: 'exclusive claim', relative: ['leaf'], exclusive: true,
     flushed: [['leaf'], []] },
 ]) {
-  test(`Private directory sync covers ${name} without flushing unrelated ancestors`, { skip: process.platform === 'win32' }, async () => {
+  if (process.platform !== 'win32') test(`Private directory sync covers ${name} without flushing unrelated ancestors`, async () => {
     const root = await mkdtemp(join(tmpdir(), 'unifi-directory-sync-'));
     const synced = [];
     class ObservedFiles extends PrivateFiles {
@@ -34,7 +34,7 @@ for (const { name, relative, exclusive, flushed } of [
   });
 }
 
-test('Failed directory sync leaves ancestor durability unconfirmed', { skip: process.platform === 'win32' }, async () => {
+if (process.platform !== 'win32') test('Failed directory sync leaves ancestor durability unconfirmed', async () => {
   const root = await mkdtemp(join(tmpdir(), 'unifi-directory-sync-'));
   const synced = [];
   let fail = true;

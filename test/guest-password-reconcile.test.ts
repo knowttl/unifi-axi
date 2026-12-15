@@ -171,7 +171,7 @@ async function setupFixture(t: test.TestContext, options: {
   };
 }
 
-test('write reconcile retains accepted when guest read-back retains stale personal Wi-Fi credential and verifies once updated', { skip: process.platform === 'win32' }, async (t) => {
+if (process.platform !== 'win32') test('write reconcile retains accepted when guest read-back retains stale personal Wi-Fi credential and verifies once updated', async (t) => {
   const fixture = await setupFixture(t, {
     initialPersonal: { chosenByGuest: false, ssid: 'Hotel Guests', [secretKey]: oldSecret },
     postResponse: () => ({ chosenByGuest: false, ssid: 'Hotel Guests', [secretKey]: newSecret }),
@@ -229,7 +229,7 @@ test('write reconcile retains accepted when guest read-back retains stale person
   assert.equal(fixture.postCount(), 1);
 });
 
-test('write reconcile retains accepted when OP-078 acknowledgement omitted credential so no durable digest exists', { skip: process.platform === 'win32' }, async (t) => {
+if (process.platform !== 'win32') test('write reconcile retains accepted when OP-078 acknowledgement omitted credential so no durable digest exists', async (t) => {
   const fixture = await setupFixture(t, {
     initialPersonal: { chosenByGuest: false, ssid: 'Hotel Guests', [secretKey]: oldSecret },
     postResponse: () => ({ chosenByGuest: false, ssid: 'Hotel Guests' }),

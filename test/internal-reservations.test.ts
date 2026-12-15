@@ -515,3 +515,34 @@ test('internal mutation never retries on 5xx and keeps accepted when read-back m
   );
   assert.equal((accepted.write as Row).outcome, 'accepted');
 });
+
+test('created reservation replay', async t => {
+  const fx = await createController(t);
+  fx.writeConfig({
+    lab: {
+      ...fx.baseProfile,
+      internalApi: { enabled: true, allowWrites: true, operations: ['setClientReservation'] },
+    },
+  });
+  const body = {
+    mac: 'aa:bb:cc:dd:ee:99',
+    fixed_ip: '192.168.10.99',
+    network_id: '65a1b2c3d4e5f60718293a4b',
+  };
+  const args = ['client', 'reservation', 'set', '--body-file', fx.writeBodyFile('create.json', body)];
+  const preview = await fx.runCli(args);
+  assert.equal((preview.preview as Row).method, 'POST');
+  const execute = [...args, '--execute', '--confirm', String((preview.preview as Row).confirmation), '--request-id', 'req-replay'];
+  const created = await fx.runCli(execute);
+  assert.equal((created.write as Row).outcome, 'verified');
+  const replay = await fx.runCli(execute);
+  assert.equal((replay.write as Row).target, createdUserId);
+  assert.equal((replay.write as Row).auditId, (created.write as Row).auditId);
+  assert.equal((replay.reconciliation as Row).readOnly, true);
+  assert.equal((replay.reconciliation as Row).outcome, 'verified');
+
+  fx.writeBodyFile('create.json', { ...body, fixed_ip: '192.168.10.100' });
+  const changed = await fx.runCli(execute, 1);
+  assert.equal((changed.error as Row).code, 'WRITE_BINDING_MISMATCH');
+  assert.equal(fx.getMutationCount(), 1);
+});

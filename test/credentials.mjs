@@ -4,6 +4,7 @@ import { appendFileSync, writeFileSync, readFileSync, chmodSync, mkdirSync, stat
 import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
 import { createServer } from 'node:https';
+import { connect } from 'node:tls';
 import { once } from 'node:events';
 import { decode } from '@toon-format/toon';
 import { verifyApplication } from './application.mjs';
@@ -185,9 +186,12 @@ Set-Acl -LiteralPath $p -AclObject $acl
   }
   openssl(['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'signed.key', '-out', 'signed.csr', '-subj', '/CN=localhost']);
   write(join(home, 'extensions'), 'subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\n');
-  for (const [name, days] of [['signed', '1'], ['expired', '-1']]) {
-    openssl(['x509', '-req', '-in', 'signed.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-out', `${name}.crt`, '-days', days, '-extfile', 'extensions']);
-  }
+  openssl(['x509', '-req', '-in', 'signed.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'signed.crt', '-days', '1', '-extfile', 'extensions']);
+  write(join(home, 'index.txt'), '');
+  write(join(home, 'ca.cnf'), '[ca]\ndefault_ca=test_ca\n[test_ca]\ndatabase=index.txt\nnew_certs_dir=.\ndefault_md=sha256\nrand_serial=yes\npolicy=test_policy\n[test_policy]\ncommonName=supplied\n');
+  // Self-signed so it can be both trusted and pinned, leaving expiry as the only reason to reject it.
+  openssl(['ca', '-batch', '-notext', '-config', 'ca.cnf', '-selfsign', '-keyfile', 'signed.key', '-in', 'signed.csr', '-out', 'expired.crt',
+    '-startdate', '20200101000000Z', '-enddate', '20200102000000Z', '-extfile', 'extensions']);
   const listen = async vendor => {
     vendor.server = createServer(serverTls, async (request, response) => {
       try {
@@ -290,11 +294,17 @@ Set-Acl -LiteralPath $p -AclObject $acl
     configure({ untrusted: { origin: `https://127.0.0.1:${port}`, apiKey: source.apiKey } });
     assert.equal((await cli(['info'], 1, keys, false)).error.code, 'TLS_REJECTED');
     assert.equal(primary.requests.length, 0, 'Untrusted chain sends zero authenticated HTTP requests');
-    for (const [serverName, trustName, keyName] of [['wrong', 'wrong', 'wrong'], ['signed', 'ca', 'signed'], ['expired', 'ca', 'signed'], ['signed', 'valid', 'signed']]) {
+    for (const [serverName, trustName, keyName] of [['wrong', 'wrong', 'wrong'], ['signed', 'ca', 'signed'], ['expired', 'expired', 'signed'], ['signed', 'valid', 'signed']]) {
       primary.server.setSecureContext({ key: readFileSync(join(home, `${keyName}.key`)), cert: cert(serverName) });
       configure({ rejected: { ...trusted, tls: tls(trustName) } });
       assert.equal((await cli(['info'], 1, keys, false)).error.code, 'TLS_REJECTED');
       assert.equal(primary.requests.length, 0, `${serverName}/${trustName} rejected before authenticated HTTP`);
+      if (serverName === 'expired') {
+        const socket = connect({ host: '127.0.0.1', port, servername: 'localhost', ca: cert(trustName), rejectUnauthorized: false });
+        await once(socket, 'secureConnect');
+        assert.equal(socket.authorizationError, 'CERT_HAS_EXPIRED');
+        socket.destroy();
+      }
     }
     for (const overrides of [
       { ...tls('valid'), peerFingerprintSha256: '0'.repeat(64) },

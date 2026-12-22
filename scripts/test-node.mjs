@@ -22,6 +22,7 @@ const supportFiles = new Set([
   'hotspot-guests.ts',
   'integrations.ts',
   'inventory.mjs',
+  'offline-install.ts',
   'package-contract.ts',
   'policies.mjs',
   'policy-fixtures.ts',

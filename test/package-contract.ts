@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decode } from '@toon-format/toon';
+import { offlineInstallArgs } from './offline-install.ts';
 import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -62,7 +63,7 @@ function verifyPackage(pnpm: string) {
       /^package\/dist\/[\w-]+\.(?:js|d\.ts)$/.test(file), `Unexpected published file: ${file}`);
   }
 
-  command(process.execPath, [pnpm, '--dir', prefix, 'add', '--offline', '--ignore-scripts', '--save-exact', archive], root, packageEnv);
+  command(process.execPath, offlineInstallArgs(pnpm, root, prefix, archive), root, packageEnv);
   const installed = join(prefix, 'node_modules/@knowttl/unifi-axi');
   const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')) as {
     name: string; version: string; bin: Record<string, string>; exports: Record<string, string>;

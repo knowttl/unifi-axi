@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { decode } from '@toon-format/toon';
 import { verifyCredentials } from '../test/credentials.mjs';
 import { verifyIntegrations } from '../test/integrations.ts';
+import { offlineInstallArgs } from '../test/offline-install.ts';
 import contractVersions from '../src/contract-versions.json' with { type: 'json' };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -96,7 +97,7 @@ try {
   assert.equal(archives.length, 1);
   const archive = join(temporary, archives[0]);
   const integrity = sha(readFileSync(archive));
-  command(process.execPath, [pnpmScript, '--dir', prefix, 'add', '--offline', '--ignore-scripts', '--save-exact', archive]);
+  command(process.execPath, offlineInstallArgs(pnpmScript, root, prefix, archive));
   const installed = join(prefix, 'node_modules/@knowttl/unifi-axi');
   const installedPackage = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
   assert.equal(installedPackage.name, '@knowttl/unifi-axi');

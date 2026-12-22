@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import manifest from '../package.json' with { type: 'json' };
 import { offlineInstallArgs } from './offline-install.ts';
 
 function command(bin: string, args: string[], cwd: string): string {
@@ -23,7 +24,8 @@ test('offline package install uses the store of the checkout', t => {
   mkdirSync(checkout);
   mkdirSync(prefix);
   writeFileSync(join(checkout, 'package.json'), JSON.stringify({
-    name: 'store-probe', version: '1.0.0', scripts: { locate: 'node -p process.env.npm_execpath' },
+    name: 'store-probe', version: '1.0.0', packageManager: manifest.packageManager,
+    scripts: { locate: 'node -p process.env.npm_execpath' },
   }));
   writeFileSync(join(checkout, '.npmrc'), `store-dir=${store}\n`);
   const pnpm = command('pnpm', ['--silent', 'run', 'locate'], checkout);

@@ -227,7 +227,7 @@ Keep all certificate verification enabled, then check the profile with `unifi-ax
 
 ## UI Coverage Ledger and Opt-In Internal API Adapter
 
-`docs/ui-coverage-ledger.json` tracks UniFi Network 11.1 UI setting areas (`clients-dhcp`, `networks`, `wifi`, `firewall`, `acl`, `dns`, `traffic-lists`, `vouchers`, `hotspot-guests`, `switch-ports-profiles`, `routing-port-forwards`, `device-radio`, `wan-vpn-radius`, and `site-security-system`) mapped to `official`, `internal`, or `gap` surfaces. CI (`test/ui-coverage-ledger.test.ts`) fails on undocumented drift between the ledger, `src/commands.json`, and the internal command registry.
+`docs/ui-coverage-ledger.json` tracks UniFi Network 11.1 UI setting areas (`clients-dhcp`, `networks`, `wifi`, `firewall`, `acl`, `dns`, `traffic-lists`, `vouchers`, `hotspot-guests`, `switch-ports-profiles`, `routing-port-forwards`, `device-radio`, `wan-vpn-radius`, and `site-security-system`) mapped to `official`, `internal`, or `gap` surfaces. `pnpm test` and `pnpm check` (through `test/ui-coverage-ledger.test.ts`) fail on undocumented drift between the ledger, `src/commands.json`, and the internal command registry.
 
 Official-only mode is the default. Settings absent from Ubiquiti's official Integration API — starting with DHCP fixed IP reservations (`client reservation list`, `show`, `set`, and `clear` over `/proxy/network/api/s/{site}/rest/user`) — are isolated behind an opt-in internal API adapter:
 

@@ -4,7 +4,6 @@ import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { decode } from '@toon-format/toon';
-import { parse } from '@decimalturn/toml-patch';
 
 interface SetupResult { setup: { status: string; digest: string; changed: boolean; targets: string[] } }
 interface ErrorResult { error: { code: string } }
@@ -64,10 +63,7 @@ export function verifyIntegrations({ cli: installedCli, temporary, user, guard, 
       const next = decode(cli(args)) as unknown as SetupResult;
       cli([...args, '--execute', '--confirm', next.setup.digest]);
       assert.deepEqual(JSON.parse(readFileSync(target, 'utf8')).unrelated, { keep: true });
-      if (app === 'codex') {
-        const configuration = parse(readFileSync(installed.setup.targets[1]!, 'utf8')) as { features: { hooks: boolean } };
-        assert.equal(configuration.features.hooks, true);
-      }
+      if (app === 'codex') assert.deepEqual(installed.setup.targets, [target], 'Codex setup targets only hooks.json');
     } else {
       const plugin = pathToFileURL(installed.setup.targets[0]!).href;
       const script = `const { UnifiContext } = await import(${JSON.stringify(plugin)});
@@ -88,34 +84,18 @@ console.log(JSON.stringify(output.system));`;
     }
     assert.equal((decode(cli(args, 1, { UNIFI_AXI_HOSTED: '1' })) as unknown as ErrorResult).error.code, 'HOSTED_DENIED');
   }
-  for (const [name, definition] of Object.entries({
-    bare: '[features]\nhooks = false\nother = false',
-    quotedKey: '[features]\n"hooks" = false\nother = false',
-    literalKeys: "['features']\n'hooks' = false\nother = false",
-    quotedTable: '[ "features" ] # retained table\n"hooks" = false\nother = false',
-    escapedKeys: '["fea\\u0074ures"]\n"hoo\\u006bs" = false\nother = false',
-    dotted: 'features.hooks = false\nfeatures.other = false',
-    inline: 'features = { hooks = false, other = false }',
-    missingKey: '[features]\nother = false',
-    missingTable: '',
-  })) {
-    const directory = join(temporary, `codex-toml-${name}`);
+  const codexConfigs: Record<string, string | undefined> = { missing: undefined, existing: 'model = "example"\n[features]\nhooks = false\n', invalid: '[features\n' };
+  for (const [name, before] of Object.entries(codexConfigs)) {
+    const directory = join(temporary, `codex-config-${name}`);
     mkdirSync(join(directory, '.codex'), { recursive: true });
     const target = join(directory, '.codex/config.toml');
-    const before = `# retained configuration\nmodel = "retained"\nquota = 9223372036854775807\n${definition}\n[unrelated]\nvalue = "retained"\n`;
-    writeFileSync(target, before);
-    const expected = parse(before) as { features?: Record<string, unknown> };
+    if (before !== undefined) writeFileSync(target, before);
     const args = ['setup', '--app', 'codex', '--directory', directory, '--profile', 'lab', '--config', config];
     const preview = decode(cli(args)) as unknown as SetupResult;
-    assert.equal(readFileSync(target, 'utf8'), before, `${name}: preview preserves configuration`);
-    cli([...args, '--execute', '--confirm', preview.setup.digest]);
-    const actual = parse(readFileSync(target, 'utf8')) as { features: Record<string, unknown> };
-    assert.deepEqual({ ...actual, features: { ...actual.features } }, { ...expected, features: { ...expected.features, hooks: true } },
-      `${name}: R1 enables the semantic hooks key and preserves other definitions`);
-    const installed = readFileSync(target, 'utf8');
-    const again = decode(cli([...args, '--execute'])) as unknown as SetupResult;
-    assert.equal(again.setup.status, 'no-op', name);
-    assert.equal(readFileSync(target, 'utf8'), installed, name);
+    const installed = decode(cli([...args, '--execute', '--confirm', preview.setup.digest])) as unknown as SetupResult;
+    assert.equal(installed.setup.status, 'installed', name);
+    if (before === undefined) assert.equal(existsSync(target), false, `${name}: setup creates no Codex config.toml`);
+    else assert.deepEqual(readFileSync(target), Buffer.from(before), `${name}: setup leaves Codex config.toml byte for byte unchanged`);
   }
   for (const folder of ['.claude', '.codex', '.opencode']) assert.equal(existsSync(join(user, folder)), false, 'Normal commands install no integrations');
 }

@@ -26,7 +26,10 @@ export const networkBodies = [
     ipv4Configuration: { ...ipv4, dhcpConfiguration: mode === 'RELAY' ? { mode, dhcpServerIpAddresses: ['192.0.2.53'] } :
       { mode, ipAddressRange: { start: '192.0.2.10', stop: '192.0.2.100' }, leaseTimeSeconds: 3600,
         dnsServerIpAddressesOverride: ['192.0.2.53'], domainName: 'synthetic.example',
-        ...(management === 'GATEWAY' ? { pingConflictDetectionEnabled: true } : {}) },
+        ...(management === 'GATEWAY' ? { pingConflictDetectionEnabled: true, gatewayIpAddressOverride: '192.0.2.1',
+          ntpServerIpAddresses: ['192.0.2.123'], winsServerIpAddresses: ['192.0.2.137'], wpadUrl: 'http://192.0.2.80/wpad.dat',
+          timeOffsetSeconds: -3600, option43Value: '192.0.2.2', tftpServerAddress: '192.0.2.69',
+          pxeConfiguration: { serverIpAddress: '192.0.2.69', filename: 'pxelinux.0' } } : {}) },
       ...(management === 'GATEWAY' ? { natOutboundIpAddressConfiguration: [
         { type: 'AUTO', wanInterfaceId: other, ipAddressSelectionMode: 'ALL' },
         { type: 'AUTO', wanInterfaceId: id, ipAddressSelectionMode: 'MAIN' },

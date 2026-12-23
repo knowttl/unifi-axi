@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Harness } from './writes.ts';
@@ -92,6 +92,7 @@ export async function verifyWifiVouchers(h: Harness, versions: readonly string[]
       let badAck = 0;
       let uppercaseVoucherIds = false;
       let changeBulkName = false;
+      let denialText = '';
       h.seed(async (request, response) => {
         assert.equal(request.headers['x-api-key'], h.syntheticKey);
         const url = new URL(request.url!, h.trusted.origin);
@@ -106,7 +107,7 @@ export async function verifyWifiVouchers(h: Harness, versions: readonly string[]
         for await (const chunk of request) bytes += chunk;
         const parsed = bytes ? JSON.parse(bytes) as Row : null;
         mutations.push({ method: request.method!, path: request.url!, body: parsed });
-        if (badAck) { response.statusCode = badAck; response.end(badAck === 400 ? JSON.stringify(vendorErrors.wifiFastRoaming) : '{}'); return; }
+        if (badAck) { response.statusCode = badAck; response.end(badAck === 400 ? JSON.stringify(vendorErrors.wifiFastRoaming) : denialText || '{}'); return; }
         let result: unknown;
         if (request.method === 'POST') {
           const count = Number(parsed!.count ?? 1);
@@ -237,6 +238,22 @@ export async function verifyWifiVouchers(h: Harness, versions: readonly string[]
         writeFileSync(bodyFile, JSON.stringify({ ...wifi, basicDataRateKbpsByFrequencyGHz: { '2.4': '2000', '5': 6000 } }));
         assert.equal((await run([...prefix, 'create', '--body-file', bodyFile], 1)).error.code, 'INVALID_ARGUMENT');
         rows.push({ task: 'B4.7', operation: 'OP-073', version, status: 'passed', direction: 'replacement-and-stale-preview' });
+        const passphrase = wifi.securityConfiguration.passphrase;
+        for (const showSecrets of [true, false]) {
+          h.configure({ lab: { ...profile, showSecrets } });
+          state = [neighbour];
+          writeFileSync(bodyFile, JSON.stringify(wifi));
+          const createArgs = [...prefix, 'create', '--body-file', bodyFile];
+          const preview = await run(createArgs);
+          assert.equal(JSON.stringify(preview).includes(passphrase), false, 'A write preview hides the caller secret with the switch on too');
+          assert.equal(preview.secrets, undefined, 'A write preview says nothing about the switch');
+          const created = await run(execute(createArgs, preview.preview.confirmation, `switch-${showSecrets}-${version}`));
+          assert.equal(created.write.outcome, 'verified');
+          assert.equal(JSON.stringify(created).includes(passphrase), false, 'The receipt never echoes the caller input');
+          assert.equal(created.secrets, undefined, 'The receipt holds no hidden vendor secret');
+        }
+        h.configure({ lab: profile });
+        rows.push({ task: 'B4.7', operation: 'OP-070', version, status: 'passed', direction: 'preview-hides-and-result-follows-switch' });
       } else {
         uppercaseVoucherIds = true;
         state = [neighbour];
@@ -287,6 +304,20 @@ export async function verifyWifiVouchers(h: Harness, versions: readonly string[]
         assert.equal((await run(execute(args, confirmation, deniedId), 1)).error.code, outcome === 'rejected' ? 'WRITE_REJECTED' : 'OUTCOME_UNKNOWN');
         assert.equal(mutations.length, afterDenial, 'Stored request IDs never resend');
       }
+      badAck = 401;
+      const keyBase64 = Buffer.from(`x${h.syntheticKey}`).toString('base64');
+      denialText = `Forbidden\n for key ${keyBase64} and ${encodeURIComponent(encodeURIComponent(h.syntheticKey))}`;
+      const plainId = `delete-plain-${family}-${version}`;
+      const plain = await run(execute(args, confirmation, plainId), 1);
+      assert.equal(plain.write.outcome, 'rejected');
+      assert.match(plain.error.message, /HTTP 401, so nothing was changed/);
+      assert.match(plain.upstream?.message ?? '', /^Forbidden {2}for key \S*\[REDACTED\]\S* and \[REDACTED\]$/);
+      const shown = await run(['write', 'show', '--request-id', plainId], 1);
+      assert.deepEqual(shown.upstream, plain.upstream, 'The journal keeps the redacted reason');
+      const journal = readdirSync(env.UNIFI_AXI_WRITE_LOG, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+        .map(entry => readFileSync(join(entry.parentPath, entry.name), 'utf8')).join('\n');
+      assert.equal(journal.includes(keyBase64.slice(4, -4)), false, 'The journal holds no encoded key');
+      denialText = '';
       badAck = 0;
       assert.equal((await run(execute(args, confirmation, `delete-${family}-${version}`))).write.outcome, 'verified');
       assert.deepEqual(state, [neighbour]);

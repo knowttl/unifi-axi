@@ -365,8 +365,8 @@ test('internal reservation write enforces allowWrites, grants, UNIFI_AXI_READ_ON
     note: 'Reserved via internal adapter',
   });
 
-  // 1. Read-only internalApi allows preview, denies execute.
-  fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true } } });
+  // 1. internalApi.allowWrites: false allows preview, denies execute.
+  fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true, allowWrites: false } } });
   const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0);
   assert.equal(preview.apiSurface, 'internal');
   const previewData = preview.preview as Row;
@@ -474,6 +474,57 @@ test('internal reservation write enforces allowWrites, grants, UNIFI_AXI_READ_ON
   );
   assert.equal((noop.write as Row).outcome, 'no-op');
   assert.equal(fx.getMutationCount(), 3, 'No-op clear must not send a mutation');
+});
+
+test('internal writes run without a write setting and follow an official writes restriction', async t => {
+  for (const [label, settings, allowed] of [
+    ['no setting', {}, true],
+    ['official writes off', { writes: { allowWrites: false } }, false],
+    ['official list without the grant', { writes: { operations: ['createNetwork'] } }, false],
+    ['official list with the grant', { writes: { operations: ['setClientReservation'] } }, true],
+    ['internal setting wins over official writes off', { writes: { allowWrites: false }, internalApi: { enabled: true, allowWrites: true } }, true],
+    ['internal list', { internalApi: { enabled: true, operations: ['clearClientReservation'] } }, false],
+    ['empty internal list', { internalApi: { enabled: true, allowWrites: true, operations: [] } }, false],
+  ] as const) {
+    const fx = await createController(t);
+    fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true }, ...settings } });
+    const bodyFile = fx.writeBodyFile('set.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: '65a1b2c3d4e5f60718293a4b' });
+    const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0);
+    const confirm = String((preview.preview as Row).confirmation);
+    const result = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', confirm,
+      '--request-id', `req-default-${label.replaceAll(' ', '-')}`], allowed ? 0 : 1);
+    assert.equal(fx.getMutationCount(), allowed ? 1 : 0, label);
+    if (!allowed) assert.equal((result.error as Row).code, 'WRITE_DENIED', label);
+  }
+});
+
+test('hosted internal writes without a setting stay refused before any mutation', async t => {
+  const hosted = { UNIFI_AXI_HOSTED: '1' };
+  for (const internalApi of [{ enabled: true }, { enabled: true, allowWrites: true }]) {
+    const fx = await createController(t);
+    fx.writeConfig({ lab: { ...fx.baseProfile, internalApi } });
+    const bodyFile = fx.writeBodyFile('set.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: '65a1b2c3d4e5f60718293a4b' });
+    const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0, hosted);
+    const confirm = String((preview.preview as Row).confirmation);
+    const denied = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', confirm,
+      '--request-id', 'req-hosted-default'], 1, hosted);
+    assert.equal((denied.error as Row).code, 'WRITE_DENIED');
+    assert.equal(fx.getMutationCount(), 0);
+  }
+});
+
+test('hosted execution sends a granted INT-003 reservation set', async t => {
+  const hosted = { UNIFI_AXI_HOSTED: '1' };
+  const fx = await createController(t);
+  fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true, allowWrites: true, operations: ['setClientReservation'] } } });
+  const bodyFile = fx.writeBodyFile('set.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: '65a1b2c3d4e5f60718293a4b' });
+  const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0, hosted);
+  const confirm = String((preview.preview as Row).confirmation);
+  const result = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', confirm,
+    '--request-id', 'req-hosted-set'], 0, hosted);
+  assert.equal((result.write as Row).operation, 'INT-003');
+  assert.equal((result.write as Row).outcome, 'verified');
+  assert.equal(fx.getMutationCount(), 1);
 });
 
 test('hosted execution sends granted internal writes and passes on the controller refusal', async t => {

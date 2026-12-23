@@ -30,7 +30,8 @@ export async function verifyApplication({ cli, configure, trusted, config, seed,
       const result = await cli(args);
       assert.equal(result.information.applicationVersion, version);
       assert.equal(result.information.siteManagerVersion, '5.2.23');
-      assert.deepEqual(result.api, { applicationVersion: version, contract: version, status: 'verified', writesAvailable: false });
+      assert.deepEqual(result.api, { applicationVersion: version, contract: version, status: 'verified', writesAvailable: process.platform !== 'win32' },
+        'Writes are available without a write setting');
       if (args[0] === 'doctor') assert.deepEqual(result.doctor, { credentials: 'resolved', tls: 'verified', application: 'accessible' });
       if (args[0] === 'site' || args.length === 0) {
         assert.deepEqual(result.sites, records);
@@ -60,6 +61,12 @@ export async function verifyApplication({ cli, configure, trusted, config, seed,
     assert.equal((await cli(['info'])).api.writesAvailable, false, 'Standing write permission is required');
     configure({ lab: { ...profile, writes: { allowWrites: true, operations: ['updateNetwork', 'updateNetwork:GATEWAY'] } } });
     assert.equal((await cli(['info'], 0, { UNIFI_AXI_READ_ONLY: 'true' })).api.writesAvailable, false, 'Read-only override wins over grants');
+    configure({ lab: profile });
+    assert.equal((await cli(['info'], 0, { UNIFI_AXI_HOSTED: '1', UNIFI_AXI_READ_ONLY: 'false' })).api.writesAvailable, false,
+      'Hosted runs without a write setting keep writes refused');
+    configure({ lab: { ...profile, writes: { allowWrites: true } } });
+    assert.equal((await cli(['info'], 0, { UNIFI_AXI_HOSTED: '1', UNIFI_AXI_READ_ONLY: 'false' })).api.writesAvailable, process.platform !== 'win32',
+      'Hosted runs follow an explicit write setting');
     configure({ lab: profile });
   }
 
@@ -91,7 +98,7 @@ export async function verifyApplication({ cli, configure, trusted, config, seed,
   }
   configure({ lab: { ...profile, apiContract: '10.6.109' } });
   assert.deepEqual((await cli(['info'])).api,
-    { applicationVersion: version, contract: version, status: 'verified', writesAvailable: false },
+    { applicationVersion: version, contract: version, status: 'verified', writesAvailable: process.platform !== 'win32' },
     'Observed known version wins over the profile contract override');
   configure({ lab: trusted });
   seed(serve);

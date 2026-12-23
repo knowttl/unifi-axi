@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { encode } from '@toon-format/toon';
 import { catalogue, readOperations, requireOperationContract, parameterFlag, description, guidance, examplesFor, type Operation, type Parameter } from './catalogue.js';
-import { Profiles, configPath } from './profiles.js';
+import { Profiles, configPath, exportAllowed, exportHint, secretHint, secretsShown } from './profiles.js';
 import { Redactor, ToolError } from './security.js';
 import { application, sites, selectSite } from './application.js';
 import { readOperation } from './reads.js';
@@ -15,14 +15,26 @@ import { findInternalOperation, internalCatalogue, internalExamplesFor, internal
 import { readInternalOperation, writeInternalOperation } from './internal-api.js';
 
 const auxiliary = [
-  { command: 'commands', summary: 'List all documented vendor commands', status: 'implemented' },
-  { command: 'doctor', summary: 'Check protected credentials, TLS and the Network application version', status: 'implemented' },
+  { command: 'commands', summary: 'List all documented vendor commands', status: 'implemented', effect: 'read' },
+  { command: 'doctor', summary: 'Check protected credentials, TLS and the Network application version', status: 'implemented', effect: 'read' },
   ...['auth status', 'profile list', 'profile configure', 'config path']
-    .map(command => ({ command, summary: 'Manage protected credential references offline', status: 'implemented' })),
-  { command: 'setup', summary: 'Preview or install directory-scoped session context', status: 'implemented' },
-  ...['write show', 'write reconcile']
-    .map(command => ({ command, summary: 'Inspect durable write ownership using reads only', status: 'implemented' })),
+    .map(command => ({ command, summary: 'Manage protected credential references offline', status: 'implemented',
+      effect: command === 'profile configure' ? 'write' : 'read' })),
+  { command: 'setup', summary: 'Preview or install directory-scoped session context', status: 'implemented', effect: 'write' },
+  { command: 'write show', summary: 'Show durable write ownership using controller reads only', status: 'implemented', effect: 'read' },
+  { command: 'write reconcile', summary: 'Reconcile durable write ownership using controller reads and record the observation in the local journal', status: 'implemented', effect: 'read' },
 ];
+// A preview always hides secrets, because it holds the caller's own values or the current state.
+// An executed result follows showSecrets. The caller's own input is never echoed in it.
+function writeOutput(redactor: Redactor, result: object, executed: boolean): string {
+  const payload = redactor.payload(result) as Record<string, unknown>;
+  if (executed && redactor.vendorSecretsHidden) payload.secrets = { hidden: true, help: secretHint };
+  return redactor.text(encode(payload as Parameters<typeof encode>[0]));
+}
+
+// Commands that reach the controller are labelled by their effect on it, so write reconcile is a read although it updates the local journal.
+// setup and profile configure only change local files and are labelled write.
+export const localCommands = auxiliary.map(({ command, effect }) => ({ command, effect, apiSurface: 'local' }));
 
 interface Flag {
   name: string;
@@ -137,10 +149,10 @@ export async function main(args: string[]): Promise<number> {
         method: internalOp.method,
         path: internalOp.path,
         versions: [...internalOp.versions],
-        optIn: 'Disabled by default. Requires profile internalApi.enabled: true (plus internalApi.allowWrites: true and exact operation grants for writes).',
-        permission: 'Local Integration API key against internal controller endpoint; opt-in only.',
+        optIn: 'The internal API is an unofficial surface, so it stays off until the profile sets internalApi.enabled: true. Writes then follow the profile write setting.',
+        permission: 'The controller decides what the API key may do. The profile can restrict writes further.',
         output: internalOp.effect === 'write'
-          ? 'Preview by default. Execution requires internalApi opt-in, exact grants, matching confirmation and a stable request ID.'
+          ? 'Preview by default. Execution requires the internal API opt-in, a matching confirmation and a stable request ID. UNIFI_AXI_READ_ONLY, a profile write restriction, or hosted execution without internalApi.allowWrites: true and an internalApi.operations list refuses it.'
           : 'Validated internal API read data with explicit apiSurface: internal metadata.',
         ...(internalOp.requiresBodyFile ? {
           bodyFile: 'JSON request bodies must be owner-only files (chmod 600 on POSIX; protected ACL on Windows).',
@@ -155,8 +167,11 @@ export async function main(args: string[]): Promise<number> {
       return output({ command, summary: operation.summary, status: operation.status,
         effect: operation.effect, method: operation.method, path: operation.path,
         versions: operation.contracts.map(contract => contract.version),
-        permission: 'Local Integration API key; effective upstream permissions unverified.',
-        output: foundationWrites.has(operation.id) ? 'Preview by default. Execution requires exact grants, matching confirmation and a stable request ID.' : operation.status === 'implemented' ? 'Validated read data with actual Network version and selected contract.' : 'No vendor output until implemented. This operation fails before network access.',
+        permission: 'The controller decides what the API key may do. The profile can restrict writes further.',
+        output: foundationWrites.has(operation.id) ? 'Preview by default. Execution requires a matching confirmation and a stable request ID. UNIFI_AXI_READ_ONLY, a profile write restriction, or hosted execution without writes.allowWrites: true refuses it.' : operation.status === 'implemented' ? 'Validated read data with actual Network version and selected contract.' : 'No vendor output until implemented. This operation fails before network access.',
+        ...(flags.some(flag => flag.name === 'secret-output') ? { secrets: operation.effect === 'read' ?
+          `Vendor secrets appear as [REDACTED]. ${secretHint} --secret-output <absolute-path> writes them to a new private file.` :
+          'The preview always hides secrets. The receipt holds no secrets. --secret-output <absolute-path> writes them to a new private file.' } : {}),
         ...(operation.contracts.some(contract => contract.requestBody) ? {
           bodyFile: 'JSON request bodies must be owner-only files (chmod 600 on POSIX; protected ACL on Windows).',
           requestBody: operation.contracts.map(contract => ({
@@ -212,8 +227,9 @@ export async function main(args: string[]): Promise<number> {
     const redactor = new Redactor();
     try {
       const profiles = new Profiles(configPath(values.config));
+      if (seen.has('execute') && secretsShown((await profiles.select(values.profile)).profile)) redactor.showVendorSecrets();
       const result = await writeInternalOperation(profiles, values.profile, redactor, internalOp, values, seen.has('execute'));
-      console.log(redactor.text(encode(redactor.payload(result) as Parameters<typeof encode>[0])));
+      console.log(writeOutput(redactor, result, seen.has('execute')));
       return 'error' in result ? 1 : 0;
     } catch (error) {
       const known = error instanceof ToolError;
@@ -271,9 +287,11 @@ export async function main(args: string[]): Promise<number> {
     const redactor = new Redactor();
     try {
       const profiles = new Profiles(configPath(values.config));
+      const executed = !operation || seen.has('execute');
+      if (executed && secretsShown((await profiles.select(values.profile)).profile)) redactor.showVendorSecrets();
       const result = operation ? await writeOperation(profiles, values.profile, redactor, operation, values, seen.has('execute')) :
         await inspectWrite(profiles, values.profile, redactor, values['request-id']!, command === 'write reconcile');
-      console.log(redactor.text(encode(redactor.payload(result) as Parameters<typeof encode>[0])));
+      console.log(writeOutput(redactor, result, executed));
       return 'error' in result ? 1 : 0;
     } catch (error) {
       const known = error instanceof ToolError;
@@ -308,9 +326,9 @@ export async function main(args: string[]): Promise<number> {
       }
       const selected = await profiles.select(values.profile);
       if (selected.source === 'file') profileContext = ` --profile ${quote(selected.name)}`;
-      if (values['secret-output'] && selected.profile.allowSecretExport !== true) {
-        throw new ToolError('SECRET_EXPORT_DENIED', 'Set allowSecretExport: true in the selected profile to enable --secret-output.');
-      }
+      const shown = secretsShown(selected.profile);
+      if (values['secret-output'] && !exportAllowed(selected.profile)) throw new ToolError('SECRET_EXPORT_DENIED', exportHint);
+      if (shown) redactor.showVendorSecrets();
       const secret = await profiles.secret(selected.profile, redactor);
       if (command === 'auth status') {
         const ref = selected.profile.apiKey;
@@ -334,6 +352,7 @@ export async function main(args: string[]): Promise<number> {
           return item;
         };
         const payload = bound(redactor.payload({ ...identity, ...value }), '') as Record<string, unknown>;
+        if (redactor.vendorSecretsHidden) payload.secrets = { hidden: true, help: secretHint };
         if (truncated.length) payload.textTruncation = { fields: truncated,
           fullCommand: `unifi-axi ${args.map(quote).join(' ')} --full`.replace('  ', ' ') };
         console.log(redactor.text(encode(payload as Parameters<typeof encode>[0])));
@@ -351,7 +370,7 @@ export async function main(args: string[]): Promise<number> {
         }
         if (values['secret-output']) return emit(await exportResponse(selected.profile, secret, operation, inputs, result.api.contract, redactor));
         return emit({ api, ...(inputs.site ? { selectedSite: inputs.site } : {}),
-          ...await readOperation(selected.profile, secret, operation, inputs, result.api.contract) });
+          ...await readOperation(selected.profile, secret, operation, inputs, result.api.contract, undefined, shown) });
       }
       const listing = await sites(selected.profile, secret, values, result.api.contract, command === '');
       if (command === '') listing.sites = listing.sites.map(({ id, internalReference, name }) => ({ id, internalReference, name }));

@@ -58,13 +58,16 @@ const wifi = { id, name: 'Synthetic Wi-Fi', type: 'STANDARD', metadata, enabled:
   securityConfiguration: { type: 'WPA2_PERSONAL', passphrase: 'WIFI-CANARY-48291',
     presharedKeys: [{ passphrase: 'PPSK-CANARY-48291', network: { type: 'SPECIFIC', networkId: other } }] } };
 
+const secretHint = 'Set showSecrets: true in the profile, or UNIFI_AXI_SHOW_SECRETS=true for an environment profile, to show vendor secrets.';
+const exportHint = 'Set showSecrets: true (UNIFI_AXI_SHOW_SECRETS=true for an environment profile) or allowSecretExport: true in the profile to use --secret-output.';
+
 export async function verifyB4(h: Harness, versions: readonly string[]) {
   const rows: Record<string, unknown>[] = [];
   const env = { UNIFI_AXI_WRITE_LOG: join(h.home, 'b4-journal') };
   const run = (args: string[], code = 0, overrides: Record<string, string> = {}) => h.cli(args, code, { ...env, ...overrides });
   const profile = { ...h.trusted, siteId: site, writes: { allowWrites: true,
     operations: ['deleteNetwork', ...['createNetwork', 'updateNetwork'].flatMap(op => [op, ...['UNMANAGED', 'SWITCH', 'GATEWAY'].map(tag => `${op}:${tag}`)])] } };
-  const exportProfile = { ...profile, allowSecretExport: true };
+  const exportProfile = { ...profile, showSecrets: true };
   h.configure({ lab: exportProfile });
   for (const version of versions) {
     for (const [operation, words, resource] of [
@@ -92,11 +95,29 @@ export async function verifyB4(h: Harness, versions: readonly string[]) {
       const refusedFile = join(h.home, `disabled-${operation}-${version}.json`);
       const beforeRefusal = h.requests().length;
       assert.deepEqual((await run([...words, '--secret-output', refusedFile], 1)).error, {
-        code: 'SECRET_EXPORT_DENIED', message: 'Set allowSecretExport: true in the selected profile to enable --secret-output.',
+        code: 'SECRET_EXPORT_DENIED', message: exportHint,
       });
       assert.equal(h.requests().length, beforeRefusal, 'A profile without standing export opt-in sends no vendor request');
       assert.equal(existsSync(refusedFile), false);
+      const secretValue = resource === 'voucher' ? voucher.code : wifi.securityConfiguration.passphrase;
+      const hiddenRead = await run([...words]);
+      assert.equal(JSON.stringify(hiddenRead).includes(secretValue), false, 'Vendor secrets are hidden by default');
+      assert.deepEqual(hiddenRead.secrets, { hidden: true, help: secretHint }, 'Hidden secrets name the setting that shows them');
+      for (const [label, exportOnly] of [['old file with only allowSecretExport', { allowSecretExport: true }],
+        ['explicit showSecrets false with allowSecretExport', { showSecrets: false, allowSecretExport: true }]] as const) {
+        h.configure({ lab: { ...profile, ...exportOnly } });
+        const exportOnlyRead = await run([...words]);
+        assert.equal(JSON.stringify(exportOnlyRead).includes(secretValue), false, `${label} shows no secret in ordinary output`);
+        assert.deepEqual(exportOnlyRead.secrets, { hidden: true, help: secretHint });
+        const exportOnlyFile = join(h.home, `export-only-${exportOnly.showSecrets ?? 'absent'}-${operation}-${version}.json`);
+        assert.equal((await run([...words, '--secret-output', exportOnlyFile])).receipt?.delivered, true, `${label} still exports to a private file`);
+        assert.deepEqual(JSON.parse(readFileSync(exportOnlyFile, 'utf8')), { operation, secrets: expected });
+      }
       h.configure({ lab: exportProfile });
+      const shownRead = await run([...words]);
+      assert.equal(JSON.stringify(shownRead).includes(secretValue), true, 'showSecrets shows vendor secrets');
+      assert.equal(JSON.stringify(shownRead).includes(h.syntheticKey), false, 'The stored API key is never shown');
+      assert.equal(shownRead.secrets, undefined);
       const result = await run(args, 0, { UNIFI_AXI_READ_ONLY: 'true' });
       assert.deepEqual(result, { ids: [id], ...(['OP-044', 'OP-069'].includes(operation) ?
         { offset: 0, count: 1, totalCount: 1, complete: true } : {}),
@@ -128,6 +149,10 @@ export async function verifyB4(h: Harness, versions: readonly string[]) {
           const data = records.slice(offset, offset + limit);
           return { offset, limit, count: data.length, totalCount: records.length, data };
         });
+        h.configure({ lab: profile });
+        assert.equal((await run([...words, '--limit', '0', '--offset', '1'])).secrets, undefined, 'No notice when the row limit leaves no hidden value');
+        assert.deepEqual((await run([...words, '--limit', '1'])).secrets, { hidden: true, help: secretHint });
+        h.configure({ lab: exportProfile });
         for (const [label, flags, offset, selected, complete, continuation] of [
           ['capped', ['--limit', '1'], 0, records.slice(0, 1), false, { nextOffset: 1 }],
           ['zero', ['--limit', '0', '--offset', '1'], 1, [], false, { nextOffset: 1 }],
@@ -152,6 +177,14 @@ export async function verifyB4(h: Harness, versions: readonly string[]) {
       await run(['hotspot', 'voucher', 'show', '--voucher-id', id, '--secret-output', keyFile]);
       assert.deepEqual(JSON.parse(readFileSync(keyFile, 'utf8')).secrets, [{ id, path: '/code', value: '[REDACTED]' }]);
     }
+    h.configure({ lab: profile });
+    h.seed(request => request.url!.endsWith('/info') ? { applicationVersion: version } :
+      { ...neighbour, name: '[REDACTED]', echo: h.syntheticKey, note: 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.c2ln' });
+    const literal = await run(['network', 'show', '--network-id', other]);
+    assert.equal((literal as unknown as { network: { name: string } }).network.name, '[REDACTED]');
+    assert.equal(JSON.stringify(literal).includes(h.syntheticKey), false);
+    assert.equal(literal.secrets, undefined, 'Vendor text, the API key and a JWT never raise the hidden secrets notice');
+    h.configure({ lab: exportProfile });
     h.seed(request => request.url!.endsWith('/info') ? { applicationVersion: version } : { ...voucher, expired: 'false' });
     const failedFile = join(h.home, `failed-export-${version}.json`);
     assert.equal((await run(['hotspot', 'voucher', 'show', '--voucher-id', id, '--secret-output', failedFile], 1)).error.code, 'RESPONSE_INVALID');

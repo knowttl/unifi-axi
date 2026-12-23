@@ -149,8 +149,14 @@ try {
   }
 
   const discovery = decode(cli(['commands']));
-  assert.equal(discovery.count, expected.length);
-  assert.deepEqual(discovery.commands, expected.map(({ id, command, effect, versions }) => ({ id, command, effect, status: expectedStatus(command), versions })));
+  const official = discovery.commands.filter(entry => entry.apiSurface === 'official');
+  assert.equal(official.length, expected.length);
+  assert.deepEqual(official, expected.map(({ id, command, effect, versions }) => ({ id, command, effect, status: expectedStatus(command), versions, apiSurface: 'official' })));
+  assert.deepEqual(discovery.commands.filter(entry => entry.apiSurface !== 'official').map(({ command, effect, apiSurface }) => [command, effect, apiSurface]), [
+    ['client reservation list', 'read', 'internal'], ['client reservation show', 'read', 'internal'],
+    ['client reservation set', 'write', 'internal'], ['client reservation clear', 'write', 'internal'],
+  ]);
+  assert.equal(discovery.count, discovery.commands.length);
   const top = decode(cli(['--help']));
   assert.deepEqual(top.examples, ['unifi-axi commands', 'unifi-axi info --help', 'unifi-axi auth status']);
   assert.deepEqual(top.commands.filter(entry => entry.command === 'info'), [{ command: 'info', status: 'implemented' }]);

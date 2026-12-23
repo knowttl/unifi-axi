@@ -275,7 +275,11 @@ The merge gate runs `pnpm check` and an independent review before merge.
 `pnpm verify:artium --host <absolute-reviewed-fixture-path> --output <absolute-external-evidence-directory>` runs the opt-in proof against an external fixture.
 Tests never connect to a real controller or use a real API key.
 `src/commands.json` owns command names and operation IDs, and the build derives the catalogue, capability metadata and skill from the [retained OpenAPI sources](evidence/README.md).
-Releases are published by release-please through npm trusted publishing.
+Releases are published by release-please through npm trusted publishing, only after the merge gate check passes on the exact commit being released.
+Merging the release-please pull request tags the release, then the release workflow's `verify` job runs `pnpm check:prepare` and `pnpm check` with no publishing identity, and its `publish` job runs only if `verify` succeeds.
+If `verify` fails, nothing is published, although the tag and GitHub release already exist.
+Fix the cause on `main` in a commit that release-please releases, such as `fix:`, then merge the next release-please pull request to release again.
+Use "Re-run failed jobs" on the release run only for a failure that did not come from the tagged code, because a re-run checks out the same commit.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for test-quality rules.
 
 ## Security

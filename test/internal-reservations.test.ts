@@ -240,7 +240,7 @@ async function createController(t: test.TestContext, options: FixtureOptions = {
   };
 }
 
-test('official-only mode remains unchanged and refuses internal commands before any network call', async t => {
+test('official-only mode refuses internal commands before any network call and discovery labels them', async t => {
   const fx = await createController(t);
   fx.writeConfig({
     lab: {
@@ -249,11 +249,17 @@ test('official-only mode remains unchanged and refuses internal commands before 
     },
   });
 
-  // Official discovery excludes internal commands.
+  // Discovery labels every official and internal operation with its effect.
   const discovery = await fx.runCli(['commands'], 0);
-  assert.equal(discovery.count, 79);
-  const commandNames = (discovery.commands as Row[]).map(entry => String(entry.command));
-  assert.equal(commandNames.some(name => name.startsWith('client reservation')), false);
+  assert.equal(discovery.count, 83);
+  const rows = discovery.commands as Row[];
+  assert.equal(rows.filter(entry => entry.apiSurface === 'official').length, 79);
+  assert.deepEqual(rows.filter(entry => entry.apiSurface === 'internal').map(({ id, command, effect, versions }) => [id, command, effect, versions]), [
+    ['INT-001', 'client reservation list', 'read', ['11.1.61']],
+    ['INT-002', 'client reservation show', 'read', ['11.1.61']],
+    ['INT-003', 'client reservation set', 'write', ['11.1.61']],
+    ['INT-004', 'client reservation clear', 'write', ['11.1.61']],
+  ]);
 
   // Official info works normally.
   const info = await fx.runCli(['info'], 0);
@@ -468,6 +474,26 @@ test('internal reservation write enforces allowWrites, grants, UNIFI_AXI_READ_ON
   );
   assert.equal((noop.write as Row).outcome, 'no-op');
   assert.equal(fx.getMutationCount(), 3, 'No-op clear must not send a mutation');
+});
+
+test('hosted execution sends granted internal writes and passes on the controller refusal', async t => {
+  const hosted = { UNIFI_AXI_HOSTED: '1' };
+  for (const status of [undefined, 403]) {
+    const fx = await createController(t, status === undefined ? {} : { failMutationStatus: status });
+    fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true, allowWrites: true, operations: ['clearClientReservation'] } } });
+    const preview = await fx.runCli(['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:01'], 0, hosted);
+    const confirm = String((preview.preview as Row).confirmation);
+    const args = ['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:01', '--execute', '--confirm', confirm, '--request-id', `req-hosted-${status ?? 'ok'}`];
+    const result = await fx.runCli(args, status === undefined ? 0 : 1, hosted);
+    assert.equal(fx.getMutationCount(), 1);
+    if (status === undefined) {
+      assert.equal((result.write as Row).outcome, 'verified');
+    } else {
+      assert.equal((result.write as Row).outcome, 'rejected');
+      assert.equal((result.error as Row).code, 'WRITE_REJECTED');
+      assert.equal((result.upstream as Row).status, 403);
+    }
+  }
 });
 
 test('internal mutation never retries on 5xx and keeps accepted when read-back mismatches', async t => {

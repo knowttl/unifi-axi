@@ -68,6 +68,7 @@ Two optional discovery paths ship; either one is sufficient, and normal read com
 ## Commands
 
 Run `unifi-axi commands` for the offline catalogue with each operation's id, effect and status.
+Each row's `apiSurface` is `official` or `internal`, and the four internal `client reservation` operations are listed with their effect even while the internal API is disabled.
 Run `unifi-axi <command> --help` for flags, defaults and effects.
 Global flags: `--help`, `--config <absolute-path>`, `--profile <name>`, `--site <site-id>`, `--full`.
 
@@ -237,6 +238,7 @@ Official-only mode is the default. Settings absent from Ubiquiti's official Inte
 - Every internal response includes explicit `apiSurface: internal` metadata and never mixes with `/proxy/network/integration` calls.
 - Schemas are version-pinned (`src/internal-schemas-11.1.61.json`); unpinned controller versions fail closed with `UNVERIFIED_API_VERSION`.
 - Internal writes enforce the same safety invariants as official writes: preview-first, exact confirmation binding, pre-send drift check, durable `WriteJournal` ownership (`write show` / `write reconcile`), no mutation retries, secret redaction, and read-back verification.
+- Hosted execution runs internal reads and writes on the same profile terms as standalone execution. A controller refusal returns `WRITE_REJECTED` with the controller's HTTP status.
 
 ## Limitations
 
@@ -251,7 +253,7 @@ Official-only mode is the default. Settings absent from Ubiquiti's official Inte
   Verification uses local synthetic controllers only and performs no router reads or writes.
 - Native Windows ACL, install and write behavior is pending, and native Windows writes remain gated until directory durability is proven.
   Linux results cannot establish Windows behavior.
-- Hosted execution denies setup, local secret export and mutations.
+- Hosted execution denies setup and local secret export. Official and internal writes follow the same profile policy as standalone execution.
 - Stock Artium remains unsupported; the opt-in first-read proof uses a reviewed, temporary local fixture.
 
 ## Development

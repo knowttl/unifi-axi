@@ -136,7 +136,7 @@
     {
       "id": "UI-012",
       "area": "networks",
-      "setting": "Network create (VLAN / gateway / switch / unmanaged)",
+      "setting": "Network create (VLAN / gateway / switch / unmanaged, including gateway DHCP server PXE, TFTP, option 43, NTP, WINS and WPAD settings)",
       "surface": "official",
       "command": "network create",
       "operationId": "OP-049",
@@ -146,7 +146,7 @@
     {
       "id": "UI-013",
       "area": "networks",
-      "setting": "Network update",
+      "setting": "Network update (including gateway DHCP server PXE, TFTP, option 43, NTP, WINS and WPAD settings)",
       "surface": "official",
       "command": "network update",
       "operationId": "OP-052",
@@ -166,7 +166,7 @@
     {
       "id": "UI-015",
       "area": "networks",
-      "setting": "Advanced custom DHCP options and PXE/TFTP overrides",
+      "setting": "Arbitrary custom DHCP option codes beyond the official option 43, PXE, TFTP, NTP, WINS and WPAD fields",
       "surface": "gap",
       "command": null,
       "operationId": null,
@@ -197,7 +197,7 @@
     {
       "id": "UI-018",
       "area": "wifi",
-      "setting": "Wi-Fi broadcast create",
+      "setting": "Wi-Fi broadcast create (including blackout schedule and device or device tag broadcast scoping)",
       "surface": "official",
       "command": "wifi broadcast create",
       "operationId": "OP-070",
@@ -207,7 +207,7 @@
     {
       "id": "UI-019",
       "area": "wifi",
-      "setting": "Wi-Fi broadcast update",
+      "setting": "Wi-Fi broadcast update (including blackout schedule and device or device tag broadcast scoping)",
       "surface": "official",
       "command": "wifi broadcast update",
       "operationId": "OP-073",
@@ -228,7 +228,7 @@
     {
       "id": "UI-021",
       "area": "wifi",
-      "setting": "AP groups and Wi-Fi scheduling overrides",
+      "setting": "AP group objects (create, edit and delete the groups themselves)",
       "surface": "gap",
       "command": null,
       "operationId": null,

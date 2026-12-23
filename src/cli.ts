@@ -180,10 +180,15 @@ export async function main(args: string[]): Promise<number> {
         ['unifi-axi commands', 'unifi-axi info --help', 'unifi-axi auth status'] });
   }
   if (command === 'commands') {
-    return output({ count: catalogue.length, commands: catalogue.map(({ id, command, effect, status, contracts }) => ({
-      id, command, effect, status, versions: contracts.map(contract => contract.version),
-    })),
-    help: ['unifi-axi info --help', 'unifi-axi site list --help'] });
+    return output({ count: catalogue.length + internalCatalogue.length, commands: [
+      ...catalogue.map(({ id, command, effect, status, contracts }) => ({
+        id, command, effect, status, versions: contracts.map(contract => contract.version), apiSurface: 'official',
+      })),
+      ...internalCatalogue.map(({ id, command, effect, status, versions }) => ({
+        id, command, effect, status, versions: [...versions], apiSurface: 'internal',
+      })),
+    ],
+    help: ['unifi-axi info --help', 'unifi-axi site list --help', 'Internal commands need internalApi.enabled: true in the selected profile'] });
   }
   if (command === 'setup') {
     try {

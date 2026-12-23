@@ -571,9 +571,6 @@ export async function writeInternalOperation(
   execute: boolean,
 ) {
   if (execute) {
-    if (process.env.UNIFI_AXI_HOSTED === '1') {
-      throw new ToolError('HOSTED_DENIED', 'Internal API writes are unavailable in hosted execution.');
-    }
     const selected = await profiles.select(explicit);
     requireInternalWritePolicy(selected, [operation.operationName]);
     if (!values.confirm || !values['request-id']) {

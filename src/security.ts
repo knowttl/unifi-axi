@@ -91,16 +91,19 @@ function replaceForm(text: string, form: string, replacement: string): string {
 
 export class Redactor {
   private readonly values = new Set<string>();
+  private readonly laterValues = new Set<string>();
   private sorted: string[] = [];
+  private sortedLater: string[] = [];
   private vendorSecrets = false;
   private hidden = false;
   private earlierNotice = false;
 
   register(secret: string): void {
-    const forms = [secret, JSON.stringify(secret).slice(1, -1)];
+    const forms = [secret, JSON.stringify(secret).slice(1, -1)], later: string[] = [];
     try {
       const encoded = encodeURIComponent(secret);
-      forms.push(encoded, encodeURIComponent(encoded), new URLSearchParams({ secret }).toString().slice('secret='.length));
+      forms.push(encoded);
+      later.push(encodeURIComponent(encoded), new URLSearchParams({ secret }).toString().slice('secret='.length));
     } catch { /* A lone surrogate has no URL encoding. */ }
     if (secret.length >= MIN_ENCODED_SECRET) {
       const bytes = Buffer.from(secret);
@@ -108,11 +111,13 @@ export class Redactor {
       for (const offset of [0, 1, 2]) {
         const core = Buffer.concat([Buffer.alloc(offset), bytes]).toString('base64')
           .slice(Math.ceil(offset * 8 / 6), Math.floor((offset + bytes.length) * 8 / 6));
-        forms.push(core, core.replaceAll('+', '-').replaceAll('/', '_'));
+        later.push(core, core.replaceAll('+', '-').replaceAll('/', '_'));
       }
     }
     for (const value of forms) if (value) this.values.add(value);
+    for (const value of later) if (value && !this.values.has(value)) this.laterValues.add(value);
     this.sorted = [...this.values].sort((a, b) => b.length - a.length);
+    this.sortedLater = [...this.laterValues].sort((a, b) => b.length - a.length);
   }
 
   // The stored API key stays redacted through text() even when vendor secrets are shown.
@@ -124,8 +129,13 @@ export class Redactor {
   // True when the last payload() hid a vendor secret that the showSecrets switch would show.
   get vendorSecretsHidden(): boolean { return this.hidden; }
 
-  text(text: string): string {
+  text(text: string): string { return this.hide(text, text => text); }
+
+  // The base64 and twice encoded forms go last. Their mark in or next to a JWT would stop its pattern from hiding all of it.
+  private hide(text: string, patterns: (text: string) => string): string {
     for (const value of this.sorted) text = replaceForm(text, value, REDACTED);
+    text = patterns(text);
+    for (const value of this.sortedLater) text = replaceForm(text, value, REDACTED);
     return text;
   }
 
@@ -139,8 +149,8 @@ export class Redactor {
       this.hidden = true;
       return REDACTED;
     }
-    if (typeof value === 'string') return redactJwts(redactPemBlocks(this.text(value)))
-      .replace(/(?:AccountKey|sig)=[^\s;&]+/gi, REDACTED);
+    if (typeof value === 'string') return this.hide(value, text => redactJwts(redactPemBlocks(text))
+      .replace(/(?:AccountKey|sig)=[^\s;&]+/gi, REDACTED));
     if (Array.isArray(value)) return value.map(item => this.redact(item));
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => {
       if (credentialKey.test(key)) return [key, REDACTED];

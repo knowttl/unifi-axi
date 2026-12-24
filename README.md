@@ -158,6 +158,7 @@ Pass `--secret-output <absolute-path>` for protected secret export to `hotspot v
 - HTTP 4xx mutation responses, including 401 and 403, produce terminal `rejected` receipts with sanitized vendor diagnostics.
   A rejected write changed nothing, and the receipt passes on the vendor's reason, also when a 401 or 403 answer is plain text.
   For a 401 or 403 the error message says that nothing was changed.
+  A hosted run without a `showSecrets` setting leaves plain text and lists from a 401 or 403 answer out.
   Their request IDs remain final; preview a corrected request and use a new request ID.
   Transport loss, timeouts, and server failures after possible dispatch remain `unknown` and must not be resent.
 - The write journal lives under `$XDG_STATE_HOME/unifi-axi/writes.log/` (or `.local/state/unifi-axi/writes.log/` under the home directory) with owner-only access, or under the absolute directory in `UNIFI_AXI_WRITE_LOG`.

@@ -32,6 +32,19 @@ for (const before of ['%', '%2', '%2f', '%%', '100%a', 'a%af']) {
   });
 }
 
+test('hides a whole JWT that carries the API key in base64, at every alignment', () => {
+  const key = 'synthetic-key-0123456789', part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const redactor = new Redactor();
+  redactor.register(key);
+  for (const pad of ['', 'a', 'ab']) {
+    for (const jwt of [`${part({ alg: 'none' })}.${part({ pad, key, sub: 'x' })}.c2lnbmF0dXJl`, `${part({ alg: 'none', pad, key })}.${part({ sub: 'x' })}.c2lnbmF0dXJl`]) {
+      assert.equal(redactor.payload(`bad ${jwt} end`), 'bad [REDACTED] end', jwt);
+      assert.equal(redactor.payload(`bad ${key}${jwt} end`), 'bad [REDACTED][REDACTED] end', jwt);
+    }
+  }
+  assert.equal(redactor.payload(`echo ${Buffer.from(key).toString('base64')} end`), `echo [REDACTED] end`);
+});
+
 test('a hidden password of any value type raises the notice, and an empty one does not', () => {
   for (const value of [1234, true, { raw: 'synthetic' }, ['synthetic'], 'synthetic-password']) {
     const redactor = new Redactor();

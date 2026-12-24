@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.2.0...unifi-axi-v0.2.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* let the packaged journeys follow the showSecrets switch ([#85](https://github.com/knowttl/unifi-axi/issues/85)) ([5edc6a5](https://github.com/knowttl/unifi-axi/commit/5edc6a5caa11b81cb4488cf9391540113e93ae02))
+
 ## [0.2.0](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.1.4...unifi-axi-v0.2.0) (2026-12-24)
 
 

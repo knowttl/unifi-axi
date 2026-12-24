@@ -139,7 +139,8 @@ test('every unobserved ledger position carries a pending reason', () => {
 test('the secrets switch changes only vendor secrets in the expected output', () => {
   const coverage = new VariantCoverage('synthetic-test-key', root);
   const row = { id, name: 'Synthetic voucher', code: 'VOUCHER-CANARY', authorizedGuestCount: 0, createdAt: '2026-10-30T12:00:00Z',
-    expired: false, timeLimitMinutes: 60, token: 'OTHER-TOKEN', echo: 'synthetic-test-key', extra: { passphrase: 'PASS-CANARY' } };
+    expired: false, timeLimitMinutes: 60, token: 'OTHER-TOKEN', apiKey: 'OTHER-KEY', echo: 'synthetic-test-key',
+    extra: { passphrase: 'PASS-CANARY', password: 'WORD-CANARY' } };
   const exchanges: Exchange[] = [
     { method: 'GET', path: '/proxy/network/integration/v1/info', request: '', response: JSON.stringify({ applicationVersion: '10.6.109' }), status: 200 },
     { method: 'GET', path: `/proxy/network/integration/v1/sites/${site}/hotspot/vouchers?offset=0&limit=25`, request: '',
@@ -147,11 +148,12 @@ test('the secrets switch changes only vendor secrets in the expected output', ()
   const observe = (voucher: Record<string, unknown>, showSecrets: boolean) => coverage.observe(['hotspot', 'voucher', 'list'],
     { vouchers: [voucher], offset: 0, count: 1, totalCount: 1, complete: true }, exchanges, new Map(), showSecrets);
   const hidden = '[REDACTED]';
-  const shown = { ...row, token: hidden, echo: hidden };
-  const closed = { ...shown, code: hidden, extra: { passphrase: hidden } };
+  const shown = { ...row, token: hidden, apiKey: hidden, echo: hidden };
+  const closed = { ...shown, code: hidden, extra: { passphrase: hidden, password: hidden } };
   observe(closed, false);
   observe(shown, true);
-  for (const [voucher, showSecrets] of [[shown, false], [closed, true], [{ ...shown, token: row.token }, true], [{ ...shown, echo: row.echo }, true]] as const) {
+  for (const [voucher, showSecrets] of [[shown, false], [closed, true], [{ ...shown, token: row.token }, true], [{ ...shown, apiKey: row.apiKey }, true],
+    [{ ...closed, extra: { ...closed.extra, password: row.extra.password } }, false], [{ ...shown, echo: row.echo }, true]] as const) {
     assert.throws(() => observe(voucher, showSecrets), { code: 'ERR_ASSERTION' });
   }
 });

@@ -32,6 +32,44 @@ for (const before of ['%', '%2', '%2f', '%%', '100%a', 'a%af']) {
   });
 }
 
+test('hides a whole JWT that carries the API key in base64, at every alignment', () => {
+  const key = 'synthetic-key-0123456789', part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const redactor = new Redactor();
+  redactor.register(key);
+  for (const pad of ['', 'a', 'ab']) {
+    for (const jwt of [`${part({ alg: 'none' })}.${part({ pad, key, sub: 'x' })}.c2lnbmF0dXJl`, `${part({ alg: 'none', pad, key })}.${part({ sub: 'x' })}.c2lnbmF0dXJl`]) {
+      assert.equal(redactor.payload(`bad ${jwt} end`), 'bad [REDACTED] end', jwt);
+      assert.equal(redactor.payload(`bad ${key}${jwt} end`), 'bad [REDACTED][REDACTED] end', jwt);
+    }
+  }
+  assert.equal(redactor.payload(`echo ${Buffer.from(key).toString('base64')} end`), `echo [REDACTED] end`);
+});
+
+test('finds every form in the original text, so hiding one part never uncovers another', () => {
+  const jwt = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.', key = 'abc/def?SyntheticTail01', twice = encodeURIComponent(encodeURIComponent(key));
+  const hidden = (secrets: string[], text: string) => {
+    const redactor = new Redactor();
+    for (const secret of secrets) redactor.register(secret);
+    return redactor.payload(`x ${text} y`);
+  };
+  const plain = 'SyntheticKey0123456789abcdefXYZ_', encoded = Buffer.from(plain).toString('base64').replace(/.=*$/, '');
+  for (const short of ['G', encoded.slice(8, 12)]) assert.match(hidden([plain, short], encoded) as string, /^x \[REDACTED\].? y$/, short);
+  for (const form of [twice, lower(encodeURIComponent(key)), new URLSearchParams({ key }).toString().slice(4)]) {
+    assert.equal(hidden([key], jwt + form), 'x [REDACTED] y', form);
+    assert.equal(hidden([key], `${form}${jwt}sign`), 'x [REDACTED][REDACTED] y', form);
+  }
+  assert.equal(hidden(['synthetickey%'], encodeURIComponent(encodeURIComponent('synthetickey%'))), 'x [REDACTED] y');
+  assert.equal(hidden(['key-a', 'key-akey'], 'key-akey-a'), 'x [REDACTED] y');
+});
+
+test('hiding stays linear when the secret and the text repeat', () => {
+  const redactor = new Redactor();
+  for (const secret of ['a', 'aaaaaaaaaaaaaaaaaaaa', 'eyJa.a.a']) redactor.register(secret);
+  const started = performance.now();
+  for (const text of ['a'.repeat(300_000), 'eyJa.'.repeat(60_000), 'sig='.repeat(75_000), '%2525'.repeat(60_000)]) redactor.payload(text);
+  assert.ok(performance.now() - started < 5_000);
+});
+
 test('a hidden password of any value type raises the notice, and an empty one does not', () => {
   for (const value of [1234, true, { raw: 'synthetic' }, ['synthetic'], 'synthetic-password']) {
     const redactor = new Redactor();

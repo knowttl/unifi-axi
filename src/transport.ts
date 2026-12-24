@@ -50,7 +50,7 @@ function vendorFailure(status: number, text: string, apiKey: string, mutation?: 
   const upstream: VendorFailure = { status };
   const clean = (value: string) => String(redactor.payload(value)).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 1000);
   // A refused write may answer with a list of errors. The first one that names a reason is used, or else
-  // the hidden list as text. A hosted run without the switch prints only what it printed before.
+  // the hidden list as text. Any other body is used as text. A hosted run without the switch prints only what it printed before.
   const refused = mutation && [401, 403].includes(status);
   const record = Array.isArray(body) && refused && !earlier
     ? body.find((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object' && ['code', 'message', 'requestId'].some(key => typeof entry[key] === 'string'))
@@ -61,7 +61,7 @@ function vendorFailure(status: number, text: string, apiKey: string, mutation?: 
       const value = (record as Record<string, unknown>)[key];
       if (typeof value === 'string') upstream[key] = clean(value);
     }
-  } else if (mutation && [401, 403].includes(status) && text.trim()) upstream.message = clean(text).trim();
+  } else if (refused && !earlier && text.trim()) upstream.message = clean(text).trim();
   return new UpstreamError(upstream);
 }
 

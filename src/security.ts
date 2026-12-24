@@ -7,7 +7,7 @@ const credentialKey = /^(?:api[-_]?key|authorization|token|accessToken|refreshTo
 const vendorSecretKey = /^(?:password|passphrase)$/i;
 
 // One forward scan per pattern keeps redaction linear on hostile responses.
-export function redactPemBlocks(text: string, replace: (match: string) => string = () => REDACTED): string {
+export function redactPemBlocks(text: string, replace: (match: string, at: number) => string = () => REDACTED): string {
   const begin = '-----BEGIN ', end = '-----END ', label = /[^-]+-----/y;
   let result = '', last = 0;
   for (let start = text.indexOf(begin); start >= 0; start = text.indexOf(begin, last)) {
@@ -17,14 +17,14 @@ export function redactPemBlocks(text: string, replace: (match: string) => string
       if (label.test(text)) { stop = label.lastIndex; break; }
     }
     if (stop < 0) break;
-    result += text.slice(last, start) + replace(text.slice(start, stop));
+    result += text.slice(last, start) + replace(text.slice(start, stop), start);
     last = stop;
   }
   return result + text.slice(last);
 }
 
-export function redactJwts(text: string, replace: (match: string) => string = () => REDACTED): string {
-  return text.replace(/\beyJ[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)?/g, (run, rest?: string) => rest === undefined ? run : replace(run));
+export function redactJwts(text: string, replace: (match: string, at: number) => string = () => REDACTED): string {
+  return text.replace(/\beyJ[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)?/g, (run, rest: string | undefined, at: number) => rest === undefined ? run : replace(run, at));
 }
 
 // Reads put this marker where a vendor secret was hidden, so output can say so only when one really was.
@@ -76,31 +76,50 @@ function indexOfForm(text: string, form: Form, from: number): number {
   return -1;
 }
 
-// Replaces one form, left to right. A random credential fails the comparison
+type Add = (from: number, to: number) => void;
+
+// Reports every place of one form, also where it overlaps itself. A random credential fails the comparison
 // within a few characters, so only a form that repeats itself costs more time.
-function replaceForm(text: string, form: string, replacement: string): string {
-  if (!form.includes('%')) return text.split(form).join(replacement);
+function findForm(text: string, form: string, add: Add): void {
   const wanted = compileForm(form);
-  let result = '', from = 0;
-  for (let at = indexOfForm(text, wanted, 0); at !== -1; at = indexOfForm(text, wanted, from)) {
-    result += text.slice(from, at) + replacement;
-    from = at + form.length;
+  for (let at = indexOfForm(text, wanted, 0); at !== -1; at = indexOfForm(text, wanted, at + 1)) add(at, at + form.length);
+}
+
+// Blanks keep the length of the text, so every place found in a blanked copy is a place in the original.
+const blank = (match: string): string => '['.repeat(match.length);
+
+function findPatterns(text: string, add: Add): void {
+  const found = (match: string, at: number): string => { add(at, at + match.length); return blank(match); };
+  redactJwts(redactPemBlocks(text, found), found).replace(/(?:AccountKey|sig)=[^\s;&]+/gi, found);
+}
+
+// Replaces each range once. Ranges that overlap become one.
+function replaceRanges(text: string, ranges: [number, number][], replace: (match: string) => string): string {
+  let result = '', last = 0, from = -1, to = -1;
+  const flush = (): void => { if (to > from) { result += text.slice(last, from) + replace(text.slice(from, to)); last = to; } };
+  for (const [start, end] of ranges.sort((a, b) => a[0] - b[0])) {
+    if (start < to) { to = Math.max(to, end); continue; }
+    flush();
+    [from, to] = [start, end];
   }
-  return result + text.slice(from);
+  flush();
+  return result + text.slice(last);
 }
 
 export class Redactor {
   private readonly values = new Set<string>();
-  private sorted: string[] = [];
+  private readonly formerValues = new Set<string>();
+  private former: string[] = [];
   private vendorSecrets = false;
   private hidden = false;
   private earlierNotice = false;
 
   register(secret: string): void {
-    const forms = [secret, JSON.stringify(secret).slice(1, -1)];
+    const former = [secret, JSON.stringify(secret).slice(1, -1)], forms: string[] = [];
     try {
       const encoded = encodeURIComponent(secret);
-      forms.push(encoded, encodeURIComponent(encoded), new URLSearchParams({ secret }).toString().slice('secret='.length));
+      former.push(encoded);
+      forms.push(encodeURIComponent(encoded), new URLSearchParams({ secret }).toString().slice('secret='.length));
     } catch { /* A lone surrogate has no URL encoding. */ }
     if (secret.length >= MIN_ENCODED_SECRET) {
       const bytes = Buffer.from(secret);
@@ -111,8 +130,9 @@ export class Redactor {
         forms.push(core, core.replaceAll('+', '-').replaceAll('/', '_'));
       }
     }
+    for (const value of former) if (value) { this.formerValues.add(value); this.values.add(value); }
     for (const value of forms) if (value) this.values.add(value);
-    this.sorted = [...this.values].sort((a, b) => b.length - a.length);
+    this.former = [...this.formerValues].sort((a, b) => b.length - a.length);
   }
 
   // The stored API key stays redacted through text() even when vendor secrets are shown.
@@ -124,9 +144,21 @@ export class Redactor {
   // True when the last payload() hid a vendor secret that the showSecrets switch would show.
   get vendorSecretsHidden(): boolean { return this.hidden; }
 
-  text(text: string): string {
-    for (const value of this.sorted) text = replaceForm(text, value, REDACTED);
-    return text;
+  text(text: string): string { return this.hide(text, false); }
+
+  // Everything is found in the original text and replaced once, so hiding one part never uncovers another.
+  // The patterns also run on copies with the credential blanked, as in 0.1 (its three exact forms) and with every
+  // form, because a credential next to a JWT can keep the pattern from matching.
+  private hide(text: string, patterns: boolean): string {
+    const ranges: [number, number][] = [];
+    const add = (from: number, to: number): void => { ranges.push([from, to]); };
+    for (const value of this.values) findForm(text, value, add);
+    if (patterns) {
+      let former = text;
+      for (const value of this.former) former = former.split(value).join(blank(value));
+      for (const copy of new Set([text, former, replaceRanges(text, [...ranges], blank)])) findPatterns(copy, add);
+    }
+    return ranges.length ? replaceRanges(text, ranges, () => REDACTED) : text;
   }
 
   payload(value: unknown): unknown {
@@ -139,8 +171,7 @@ export class Redactor {
       this.hidden = true;
       return REDACTED;
     }
-    if (typeof value === 'string') return redactJwts(redactPemBlocks(this.text(value)))
-      .replace(/(?:AccountKey|sig)=[^\s;&]+/gi, REDACTED);
+    if (typeof value === 'string') return this.hide(value, true);
     if (Array.isArray(value)) return value.map(item => this.redact(item));
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => {
       if (credentialKey.test(key)) return [key, REDACTED];

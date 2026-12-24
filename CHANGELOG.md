@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.2.1...unifi-axi-v0.2.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* hide the API key in any escape case, keep refused write reasons from lists, and raise the notice for every hidden password ([#87](https://github.com/knowttl/unifi-axi/issues/87)) ([fa4d4fb](https://github.com/knowttl/unifi-axi/commit/fa4d4fb828a4cddbadeb27bad2ca7d23e392b526))
+
 ## [0.2.1](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.2.0...unifi-axi-v0.2.1) (2026-12-24)
 
 

@@ -120,15 +120,18 @@ test('uses the certificate DNS name with a pinned IP connection destination', as
 });
 
 for (const [name, body, expected] of [
-  ['a list with a reason', [{ code: 'FORBIDDEN', message: 'Denied for synthetic-key' }], { code: 'FORBIDDEN', message: 'Denied for [REDACTED]' }],
-  ['a list without a reason', [{ detail: 'synthetic detail' }], { message: '[{"detail":"synthetic detail"}]' }],
+  ['a list with a reason', JSON.stringify([{ code: 'FORBIDDEN', message: 'Denied for synthetic-key' }]), { code: 'FORBIDDEN', message: 'Denied for [REDACTED]' }],
+  ['a list without a reason', JSON.stringify([{ detail: 'synthetic detail' }]), { message: '[{"detail":"synthetic detail"}]' }],
+  ['plain text', 'Denied for synthetic-key', { message: 'Denied for [REDACTED]' }],
+  ['a JSON string', '"Denied for synthetic-key"', { message: '"Denied for [REDACTED]"' }],
+  ['cut-off JSON', '{"message":"Denied","detail":"synth', { message: '{"message":"Denied","detail":"synth' }],
 ]) {
   test(`keeps the reason of a refused write that answers with ${name}, and prints only main's fields in a hosted run without the switch`, async t => {
     const peer = { leaf: '', address: '' };
     const fixture = await service(t, (request, response) => {
       if (request.method === 'GET') { response.end('{}'); return; }
       response.statusCode = 403;
-      response.end(JSON.stringify(body));
+      response.end(body);
     });
     const send = () => sendMutation(fixture.profile, 'synthetic-key', '/v1/example', { method: 'POST', body: '{}', status: 201, peer, beforeSend: async () => {} });
     await readJson(fixture.profile, 'synthetic-key', '/v1/info', undefined, peer);

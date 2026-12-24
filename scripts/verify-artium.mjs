@@ -302,7 +302,7 @@ await runArtiumProof(async guardCallback => {
     [['write', 'reconcile', '--request-id', 'host-custody-denied'], 'INVALID_INPUT'],
   ]) await denied(words, code);
   record('HOST-005/WRITE-006/STEP-B3.3', { admission: 'hosted-writes-denied',
-    durableCustody: 'absent; read-only fixture cannot admit mutations', mutationRequests: 0 });
+    durableCustody: 'not exercised, because the host refuses these malformed or ungranted write requests before the tool runs', mutationRequests: 0 });
   db.prepare("DELETE FROM role_tools WHERE tool = 'unifi-axi'").run();
   await denied(['info'], 'TOOL_NOT_GRANTED');
   db.prepare("INSERT INTO role_tools VALUES ('synthetic-role', 'unifi-axi')").run();
@@ -312,7 +312,7 @@ await runArtiumProof(async guardCallback => {
   }
   identity = 'normal';
   record('WRITE-001', { task: 'B4.11', hostCredentialRevision: 'stale revision refused before vendor access',
-    hostedWrites: 'denied; no durable hosted write custody' });
+    hostedWrites: 'refused by the host in this proof, and the tool keeps hosted writes refused without writes.allowWrites: true' });
   const executable = toolPaths['unifi-axi'];
   toolPaths['unifi-axi'] = executable + '.unknown';
   await denied(['info'], 'CREDENTIAL_INVALID');

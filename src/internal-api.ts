@@ -8,7 +8,7 @@ import { PrivateFiles } from './private-file.js';
 import { internalApiEnabled, internalWriteAllowed, Profiles, type Selection } from './profiles.js';
 import { ToolError, type Redactor } from './security.js';
 import { readInternalJson, sendInternalMutation, UpstreamError, type PeerIdentity } from './transport.js';
-import { digest, WriteJournal, type Intent } from './write-journal.js';
+import { digest, rejectionMessage, WriteJournal, type Intent } from './write-journal.js';
 
 const macPattern = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
 const objectIdPattern = /^[a-fA-F0-9]{24}$/;
@@ -189,7 +189,7 @@ function stateSnapshot(record: InternalUserRecord | undefined): Record<string, u
 function requireInternalEnabled(selected: Selection): void {
   if (!internalApiEnabled(selected.profile)) {
     throw new ToolError('INTERNAL_API_DISABLED',
-      'Internal API access is disabled by default. Set internalApi.enabled: true in the selected profile to opt in.');
+      'The internal API is an unofficial controller surface and stays off until the selected profile sets internalApi.enabled: true.');
   }
 }
 
@@ -197,7 +197,7 @@ function requireInternalWritePolicy(selected: Selection, grants: string[]): void
   requireInternalEnabled(selected);
   if (!internalWriteAllowed(selected.profile, grants)) {
     throw new ToolError('WRITE_DENIED',
-      `Internal API write execution requires internalApi.enabled, internalApi.allowWrites, and exact grants: ${grants.join(', ')}; UNIFI_AXI_READ_ONLY overrides take precedence.`);
+      `Internal writes are refused by UNIFI_AXI_READ_ONLY, by internalApi.allowWrites: false or writes.allowWrites: false, by an operations list without ${grants.join(', ')}, or in hosted execution without internalApi.allowWrites: true and an internalApi.operations list.`);
   }
 }
 
@@ -520,7 +520,7 @@ function internalReceipt(record: Intent, requestId: string) {
     write: { requestId, ...rest },
     ...(record.outcome === 'unknown' ? { error: { code: 'OUTCOME_UNKNOWN', message: 'The request may have reached the controller. Never resend it.' } } : {}),
     ...(record.outcome === 'rejected' ? {
-      error: { code: 'WRITE_REJECTED', message: 'The controller refused this request. This request ID is final; preview a corrected request with a new ID.' },
+      error: { code: 'WRITE_REJECTED', message: rejectionMessage('controller', rejection?.status) },
       upstream: rejection,
     } : {}),
     help: record.outcome === 'rejected'

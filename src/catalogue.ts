@@ -117,5 +117,5 @@ export const guidance = [
   'Use unifi-axi commands for offline discovery and unifi-axi <command> --help for inputs, defaults and effects.',
   'Select context with --profile <name>, --config <absolute-path> and --site <site-id>.',
   'Install directory-scoped ambient context with setup --app <claude|codex|opencode> --directory <absolute-path> --profile <name>. Preview first, then repeat with --execute --confirm <digest>.',
-  'Secrets must be env/file references. TLS verification cannot be disabled. Implemented writes require preview, exact grants, confirmation and a stable request ID.',
+  'Secrets must be env/file references. TLS verification cannot be disabled. Reads and writes are allowed without a setting, and the controller decides what the API key may do. Writes preview first and need a confirmation and a stable request ID.',
 ];

@@ -48,12 +48,13 @@ function vendorFailure(status: number, text: string, apiKey: string, mutation?: 
   let body: unknown;
   try { body = JSON.parse(text); } catch { body = null; }
   const upstream: VendorFailure = { status };
+  const clean = (value: string) => String(redactor.payload(value)).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 1000);
   if (body && typeof body === 'object') {
     for (const key of ['code', 'message', 'requestId'] as const) {
       const value = (body as Record<string, unknown>)[key];
-      if (typeof value === 'string') upstream[key] = String(redactor.payload(value)).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 1000);
+      if (typeof value === 'string') upstream[key] = clean(value);
     }
-  }
+  } else if (mutation && [401, 403].includes(status) && text.trim()) upstream.message = clean(text).trim();
   return new UpstreamError(upstream);
 }
 

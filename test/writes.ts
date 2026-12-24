@@ -13,6 +13,8 @@ interface Result {
   upstream?: { status: number; code?: string; message?: string; requestId?: string };
   warnings?: string[];
   reconciliation: { outcome: string; readOnly: boolean };
+  secrets?: { hidden: boolean; help: string };
+  receipt?: { operation: string; path: string; delivered: boolean };
 }
 export interface Harness {
   cli: (args: string[], code?: number, env?: Record<string, string>) => Promise<Result>;
@@ -256,7 +258,7 @@ export async function verifyWrites(h: Harness, writePrivateFile: (path: string, 
     writeFileSync(join(log, journalFile), intact);
     rows.push({ task: 'B3.2', version, status: 'passed', direction: 'durable-ownership-and-redaction' });
     if (h.task === 'B3.3') rows.push({ task: 'B3.3', version, status: 'passed', direction: 'native-exact-target-and-denials',
-      hosted: 'opt-in frozen Artium proof required; hosted writes deliberately denied without custody' });
+      hosted: 'opt-in frozen Artium proof required, and hosted writes need an explicit writes.allowWrites: true' });
   }
   return rows;
 }

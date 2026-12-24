@@ -140,3 +140,8 @@ export class WriteJournal {
     await this.files.syncDirectory(this.directory);
   }
 }
+
+export function rejectionMessage(party: 'vendor' | 'controller', status?: number): string {
+  const denied = status === 401 || status === 403 ? ` with HTTP ${status}, so nothing was changed` : '';
+  return `The ${party} refused this request${denied}. This request ID is final. Preview a corrected request with a new ID.`;
+}

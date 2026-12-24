@@ -1,6 +1,7 @@
 # unifi-axi
 
-Agent-facing CLI for the official UniFi Network Integration API, read-only by default, with confirmed writes behind exact grants.
+Agent-facing CLI for the official UniFi Network Integration API.
+Reads and writes are both allowed without a setting, the controller decides what the API key may do, and every write previews first and needs a confirmation.
 
 [![npm](https://img.shields.io/npm/v/@knowttl/unifi-axi)](https://www.npmjs.com/package/@knowttl/unifi-axi)
 ![Node](https://img.shields.io/badge/node-%3E%3D24.11.0-brightgreen)
@@ -11,7 +12,7 @@ Agent-facing CLI for the official UniFi Network Integration API, read-only by de
 
 Agents that manage a UniFi controller need bounded, structured answers and safe write paths, not raw vendor JSON.
 `unifi-axi` covers all official vendor operations of the Network Integration API across shipped contracts (73 on 10.6.109 and 11.0.97; 79 on 11.1.61 including Hotspot Guest operations) and returns bounded TOON on stdout with structured error codes and next-step hints.
-Credentials are references only, TLS verification cannot be disabled, and every implemented write requires a preview, exact grants, a confirmation and a stable request ID.
+Credentials are references only, TLS verification cannot be disabled, and every implemented write requires a preview, a confirmation and a stable request ID.
 
 ## Quickstart
 
@@ -62,6 +63,7 @@ Two optional discovery paths ship; either one is sufficient, and normal read com
   Claude uses `.claude/settings.json`, Codex uses `.codex/hooks.json`, and OpenCode uses `.opencode/plugins/unifi-axi.ts`.
   Setup never creates or edits Codex's `config.toml`.
   Codex 0.124 and later run hooks by default, so set `[features] hooks = true` there yourself only if you turned hooks off.
+  On Codex 0.124.0 to 0.128.0 the setting is named `codex_hooks`.
   The hook emits context only when the working directory matches the selected directory.
 - Static skill: the generated skill is exported at `@knowttl/unifi-axi/skill` for on-demand discovery without hooks.
 
@@ -101,26 +103,33 @@ Reading notes:
   Versions 10.6.109, 11.0.97 and 11.1.61 select their matching contract.
   An unknown version returns `UNVERIFIED_API_VERSION`.
   A profile `apiContract` of one of those versions permits read-only investigation that stays visibly `unverified`, and never enables writes.
-- `api.writesAvailable` reports whether a network write is authorized on a shipped application version outside Windows.
-  It requires `writes.allowWrites: true`, no read-only override, and either `deleteNetwork` or a matching create/update operation and management variant grant (`UNMANAGED`, `SWITCH` or `GATEWAY`).
+- `api.writesAvailable` reports whether a network write can run on a shipped application version outside Windows.
+  It is true without a write setting, except in hosted execution, where it needs `writes.allowWrites: true`.
+  It is false under `UNIFI_AXI_READ_ONLY`, `writes.allowWrites: false`, or a `writes.operations` list that holds neither `deleteNetwork` nor a matching create/update operation and management variant (`UNMANAGED`, `SWITCH` or `GATEWAY`).
 - Long text is bounded to 1,000 characters plus an ellipsis; `--full` on `info` and `client list` shows more, still redacted.
 
 Write commands follow the same preview, confirm and recover pattern, take `--body-file <path>` where a body is needed, and are described in [Safety](#safety).
-Pass `--secret-output <absolute-path>` to `hotspot voucher` and `wifi broadcast` reads and creates for protected secret export.
+Pass `--secret-output <absolute-path>` for protected secret export to `hotspot voucher list`, `show` and `create`, `wifi broadcast list`, `show`, `create` and `update`, `hotspot guest list` and `show`, and `hotspot guest password issue`.
 
 ## Safety
 
-- Reads are the default.
-  `UNIFI_AXI_READ_ONLY=true` or `1` overrides every write grant.
+- Reads and writes are both allowed without a setting, for file profiles and environment profiles alike.
+  The controller decides what the API key may do, so give the key only the permissions you want an agent to have.
+- `UNIFI_AXI_READ_ONLY=true` or `1` refuses every write, whatever the profile says.
   It accepts only `1`, `0`, `true` or `false`, case-insensitively.
-- Execution needs `writes.allowWrites: true` and the exact vendor grant in `writes.operations`.
-  Some operations also need a qualified grant, for example `createNetwork:<management>` or `executeConnectedClientAction:<action>`.
-  Legacy `OP-049` and `OP-050` entries are readable profile syntax but do not authorize execution.
+- A profile can restrict writes further, as a workaround rather than the recommended way to scope access.
+  `writes.allowWrites: false` refuses every write.
+  A `writes.operations` list allows only the exact grants it names, and an empty list refuses every write.
+  With a list, some operations also need a qualified grant, for example `createNetwork:<management>` or `executeConnectedClientAction:<action>`.
+  Legacy `OP-049` and `OP-050` entries are readable profile syntax but do not match any write.
+  To keep the former read-only default, set `"writes": { "allowWrites": false }` or `UNIFI_AXI_READ_ONLY=true`.
+- Hosted execution (`UNIFI_AXI_HOSTED=1`) keeps the former default until the host passes a setting.
+  There a write needs `writes.allowWrites: true`, and an internal write needs `internalApi.allowWrites: true` with an `internalApi.operations` list.
 - Each write is previewed first.
   Repeat the command with `--execute --confirm <confirmation> --request-id <stable-id>`.
   The confirmation binds the normalized request, resolved path, body, target set, selected resource state, origin, profile, credential reference, application version, contract hash, TLS leaf and connection route.
   Changed bindings fail closed, and `update` commands replace the resource rather than merge.
-- Write grants by family:
+- Grant names for a `writes.operations` list, by family:
 
   | Family | Grants |
   |---|---|
@@ -137,23 +146,39 @@ Pass `--secret-output <absolute-path>` to `hotspot voucher` and `wifi broadcast`
 - Unknown outcomes are never retried.
   An exclusive claim and a synced intent precede dispatch, and a synced `unknown` record precedes any possible send.
   Reusing an owned request ID runs read-only reconciliation instead of resending.
-  `write reconcile` records a separate observation; receipts distinguish `not-sent`, `unknown`, `rejected`, `accepted`, `verified` and `no-op`, with an audit ID.
+  `write show` and `write reconcile` carry the `read` effect label, because labels describe the effect on the controller and they only read it.
+  `write reconcile` records a separate observation in the local journal.
+  Receipts distinguish `not-sent`, `unknown`, `rejected`, `accepted`, `verified` and `no-op`, with an audit ID.
   A lost acknowledgement stays `unknown`, and a similar resource never proves creation.
   Network update verification checks replacement expectations, including omitted settings, rather than only submitted fields.
   Network create/update verification treats omitted and null `dhcpGuarding` as disabled; retained enabled guarding keeps the receipt `accepted`.
   Omitted gateway `mdnsForwardingEnabled` delegates to the site default, so either read-back boolean can verify; an explicitly supplied boolean must match.
   Device adoption matches pending/adopted devices and acknowledgement MAC addresses case-insensitively, while confirmation and request-ID binding retain the submitted body's casing.
   Voucher creation and bulk-deletion reconciliation compare UUIDs case-insensitively.
-- HTTP 4xx mutation responses produce terminal `rejected` receipts with sanitized vendor diagnostics.
+- HTTP 4xx mutation responses, including 401 and 403, produce terminal `rejected` receipts with sanitized vendor diagnostics.
+  A rejected write changed nothing, and the receipt passes on the vendor's reason, also when a 401 or 403 answer is plain text.
+  For a 401 or 403 the error message says that nothing was changed.
   Their request IDs remain final; preview a corrected request and use a new request ID.
   Transport loss, timeouts, and server failures after possible dispatch remain `unknown` and must not be resent.
 - The write journal lives under `$XDG_STATE_HOME/unifi-axi/writes.log/` (or `.local/state/unifi-axi/writes.log/` under the home directory) with owner-only access, or under the absolute directory in `UNIFI_AXI_WRITE_LOG`.
   It stores hashes, audit IDs, resource IDs, outcomes and sanitized refusal diagnostics; request bodies and credentials are not stored as journal fields.
   Keep the same profile, configuration and journal location across invocations.
-- Secrets are redacted: voucher `code` and Wi-Fi `passphrase` appear as `[REDACTED]`, and keys are redacted in raw, JSON-escaped and URL-encoded forms.
-  Export of voucher codes and personal Wi-Fi passphrases requires both `--secret-output <absolute-path>` and `"allowSecretExport": true` in the selected file profile.
+- Vendor secrets are hidden by default.
+  Voucher `code`, Wi-Fi `passphrase` and personal Wi-Fi `password` values appear as `[REDACTED]`, and the output adds `secrets.hidden` with the setting that shows them.
+- `"showSecrets": true` in the profile, or `UNIFI_AXI_SHOW_SECRETS=true` for an environment profile, shows those values and enables `--secret-output`.
+  The switch is never a command line flag, so an agent cannot turn it on in a call.
+- A write preview always hides secrets, with the switch on too, because it holds your own request and the current state.
+  An executed write result follows the switch, but its receipt holds only IDs, digests and outcomes, so new voucher codes and passphrases reach only a `--secret-output` file.
+- `"allowSecretExport": true` keeps its former meaning: it enables `--secret-output` only, and values stay hidden in ordinary output.
+  It is a separate setting, so `showSecrets: false` with `allowSecretExport: true` hides values in output and allows export to a private file.
+- The stored API key is never shown, whatever the switch says.
+  It is redacted in raw, JSON-escaped, URL-encoded, double URL-encoded, form-encoded, base64 and base64url forms, in output, refusal reasons and the journal.
+  Credential-named fields such as `apiKey`, `token` and `authorization`, private key blocks and JWTs stay redacted even with `showSecrets` on.
+- `--secret-output <absolute-path>` writes voucher codes, Wi-Fi passphrases and personal Wi-Fi passwords to a private file.
+  It works on `hotspot voucher list`, `show` and `create`, `wifi broadcast list`, `show`, `create` and `update`, `hotspot guest list` and `show`, and `hotspot guest password issue`.
   The destination must be a new file in an existing private directory, and exported files use mode 0600.
-  Without the profile opt-in, `SECRET_EXPORT_DENIED` refuses before any credential or vendor access.
+  Without `showSecrets` or `allowSecretExport`, `SECRET_EXPORT_DENIED` refuses before any credential or vendor access.
+  Hosted execution refuses `--secret-output`.
   Never issue a new generation request to recover an existing code; use `write reconcile` and re-export with `show --secret-output`.
 - `hotspot voucher delete-many` requires `--filter`, previews the matching IDs and restricts deletion to those IDs together with the original filter.
   An approved voucher that stops matching the filter can survive; the receipt remains `accepted` while any approved ID is still present.
@@ -182,9 +207,12 @@ Profile selection: `--profile`, `UNIFI_AXI_PROFILE`, a complete environment prof
 ```
 
 - `apiKey` takes exactly one environment or absolute local file reference, and defaults to `UNIFI_AXI_API_KEY`.
+- Optional profile fields: `siteId`, `apiContract`, `showSecrets`, `allowSecretExport`, `tls`, `writes` and `internalApi`.
+  `profile configure` stores the file as given and adds no write setting.
   Inline secrets and secret flags are refused.
 - An environment profile needs `UNIFI_AXI_ORIGIN` and `UNIFI_AXI_API_KEY`.
-  Optional: `UNIFI_AXI_SITE_ID`, `UNIFI_AXI_API_CONTRACT`, `UNIFI_AXI_TLS` and `UNIFI_AXI_WRITES` (the last two are strict JSON objects).
+  Optional: `UNIFI_AXI_SITE_ID`, `UNIFI_AXI_API_CONTRACT`, `UNIFI_AXI_SHOW_SECRETS`, `UNIFI_AXI_TLS`, `UNIFI_AXI_WRITES` and `UNIFI_AXI_INTERNAL_API` (the last three are strict JSON objects).
+  `UNIFI_AXI_SHOW_SECRETS` applies only to environment profiles and accepts `1`, `0`, `true` or `false`.
   A partial environment profile fails with `CONFIG_INVALID`.
 - Other variables: `UNIFI_AXI_CONFIG`, `UNIFI_AXI_PROFILE`, `UNIFI_AXI_READ_ONLY`, `UNIFI_AXI_WRITE_LOG`.
 - Secret and config files must be owner-only and configs cannot be group- or world-writable; unsafe files fail with `CONFIG_INSECURE` before any authenticated request.
@@ -234,11 +262,18 @@ Keep all certificate verification enabled, then check the profile with `unifi-ax
 
 Official-only mode is the default. Settings absent from Ubiquiti's official Integration API — starting with DHCP fixed IP reservations (`client reservation list`, `show`, `set`, and `clear` over `/proxy/network/api/s/{site}/rest/user`) — are isolated behind an opt-in internal API adapter:
 
-- Disabled by default (`INTERNAL_API_DISABLED` before any network call). Enable per profile with `"internalApi": { "enabled": true }` for reads, plus `"allowWrites": true` and exact operation grants (`"setClientReservation"`, `"clearClientReservation"`) for writes. `UNIFI_AXI_READ_ONLY=1` overrides all writes.
+- Disabled by default (`INTERNAL_API_DISABLED` before any network call), because it is an unofficial controller surface.
+  This opt-in chooses the surface and is not a permission limit.
+  Enable it per profile with `"internalApi": { "enabled": true }`.
+- Internal writes then follow the same write setting as official writes.
+  `internalApi.allowWrites` and `internalApi.operations` (`"setClientReservation"`, `"clearClientReservation"`) are optional restrictions.
+  When `internalApi.allowWrites` is absent, `writes.allowWrites` and `writes.operations` apply.
+  `UNIFI_AXI_READ_ONLY=1` refuses all writes.
 - Every internal response includes explicit `apiSurface: internal` metadata and never mixes with `/proxy/network/integration` calls.
 - Schemas are version-pinned (`src/internal-schemas-11.1.61.json`); unpinned controller versions fail closed with `UNVERIFIED_API_VERSION`.
 - Internal writes enforce the same safety invariants as official writes: preview-first, exact confirmation binding, pre-send drift check, durable `WriteJournal` ownership (`write show` / `write reconcile`), no mutation retries, secret redaction, and read-back verification.
-- Hosted execution runs internal reads and writes on the same profile terms as standalone execution. A controller refusal returns `WRITE_REJECTED` with the controller's HTTP status.
+- Hosted execution runs internal reads, and runs internal writes when the profile sets `internalApi.allowWrites: true` and an `internalApi.operations` list.
+  A controller refusal returns `WRITE_REJECTED` with the controller's HTTP status.
 
 ## Limitations
 
@@ -253,7 +288,8 @@ Official-only mode is the default. Settings absent from Ubiquiti's official Inte
   Verification uses local synthetic controllers only and performs no router reads or writes.
 - Native Windows ACL, install and write behavior is pending, and native Windows writes remain gated until directory durability is proven.
   Linux results cannot establish Windows behavior.
-- Hosted execution denies setup and local secret export. Official and internal writes follow the same profile policy as standalone execution.
+- Hosted execution denies setup and local secret export.
+  Hosted writes stay refused without an explicit profile write setting.
 - Stock Artium remains unsupported; the opt-in first-read proof uses a reviewed, temporary local fixture.
 
 ## Development

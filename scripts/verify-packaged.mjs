@@ -227,6 +227,10 @@ try {
     .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
   assert.deepEqual(skillRows, expected.map(({ command, effect }) => [command, effect, expectedStatus(command)]),
     'The generated public skill must describe the agreed command surface');
+  assert.match(metadata.skill, /Hosted runs refuse setup and local secret export\. They also refuse official writes unless the profile sets writes\.allowWrites: true, and internal writes unless it sets internalApi\.allowWrites: true and an internalApi\.operations list\./,
+    'The skill names every hosted refusal');
+  assert.match(metadata.skill, /write reconcile also records what it observed in the local journal/, 'The skill says what the read label of write reconcile means');
+  assert.deepEqual(metadata.capabilities.localCommands.find(entry => entry.command === 'write reconcile'), { command: 'write reconcile', effect: 'read', apiSurface: 'local' });
   for (const version of Object.keys(contractVersions)) {
     const contract = JSON.parse(readFileSync(join(installed, `evidence/sources/network-${version}-openapi.json`), 'utf8'));
     const pairs = Object.entries(contract.paths).flatMap(([path, methods]) => Object.entries(methods)

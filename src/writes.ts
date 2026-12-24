@@ -3,12 +3,12 @@ import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import { application, sites, selectSite } from './application.js';
 import { catalogue, parameterFlag, requireOperationContract, writeOperations, type Operation } from './catalogue.js';
-import { Profiles, writeAllowed, type Selection } from './profiles.js';
+import { exportAllowed, exportHint, Profiles, writeAllowed, type Selection } from './profiles.js';
 import { readOperation } from './reads.js';
 import { ToolError, type Redactor } from './security.js';
 import { contractValidator } from './validation.js';
 import { sendMutation, UpstreamError, type PeerIdentity } from './transport.js';
-import { digest, matchesSaltedDigest, saltedDigest, WriteJournal, type Intent } from './write-journal.js';
+import { digest, matchesSaltedDigest, rejectionMessage, saltedDigest, WriteJournal, type Intent } from './write-journal.js';
 import { PrivateFiles } from './private-file.js';
 import { isAbsolute } from 'node:path';
 import { responseSecrets } from './secret-output.js';
@@ -87,7 +87,7 @@ function validateTrafficList(body: Record<string, unknown>): void {
 
 function policy(selected: Selection, grants: string[]): void {
   if (!writeAllowed(selected.profile, grants)) {
-    throw new ToolError('WRITE_DENIED', `Execution requires writes.allowWrites and exact grants: ${grants.join(', ')}; read-only overrides take precedence.`);
+    throw new ToolError('WRITE_DENIED', `Writes are refused by UNIFI_AXI_READ_ONLY, by writes.allowWrites: false, by a writes.operations list without ${grants.join(', ')}, or in hosted execution without writes.allowWrites: true.`);
   }
 }
 
@@ -239,8 +239,8 @@ function receipt(record: Intent, requestId: string) {
   delete rest.ackDigest;
   return { write: { requestId, ...rest },
     ...(record.outcome === 'unknown' ? { error: { code: 'OUTCOME_UNKNOWN', message: 'The request may have reached the vendor. Never resend it.' } } : {}),
-    ...(record.outcome === 'rejected' ? { error: { code: 'WRITE_REJECTED',
-      message: 'The vendor refused this request. This request ID is final; preview a corrected request with a new ID.' }, upstream: rejection } : {}),
+    ...(record.outcome === 'rejected' ? { error: { code: 'WRITE_REJECTED', message: rejectionMessage('vendor', rejection?.status) },
+      upstream: rejection } : {}),
     help: record.outcome === 'rejected' ? ['Preview a corrected request, then execute it with a new request ID.'] :
       [`unifi-axi write show --request-id ${requestId}`, `unifi-axi write reconcile --request-id ${requestId}`] };
 }
@@ -417,7 +417,7 @@ export async function writeOperation(profiles: Profiles, explicit: string | unde
   if (destination) {
     if (process.env.UNIFI_AXI_HOSTED === '1') throw new ToolError('HOSTED_DENIED', 'Local secret export is unavailable in hosted execution.');
     const selected = await profiles.select(explicit);
-    if (selected.profile.allowSecretExport !== true) throw new ToolError('SECRET_EXPORT_DENIED', 'Set allowSecretExport: true in the selected profile to enable --secret-output.');
+    if (!exportAllowed(selected.profile)) throw new ToolError('SECRET_EXPORT_DENIED', exportHint);
     if (!isAbsolute(destination)) throw new ToolError('INVALID_ARGUMENT', '--secret-output requires an absolute path in an existing private directory.');
   }
   if (!destination || !execute) return performWrite(profiles, explicit, redactor, operation, values, execute);

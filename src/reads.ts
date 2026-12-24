@@ -3,7 +3,7 @@ import type { Profile } from './profiles.js';
 import { enumerate, type Page } from './paging.js';
 import { readJson, type PeerIdentity } from './transport.js';
 import { validateResponse } from './validation.js';
-import { ToolError } from './security.js';
+import { ToolError, hideVendorSecret } from './security.js';
 
 type RecordData = Record<string, unknown>;
 const names: Record<string, string> = {
@@ -35,12 +35,12 @@ export async function readOperation(profile: Profile, secret: string, operation:
     const result = await readJson(profile, secret, url, budget, peer);
     validateResponse(version, operation.id, result);
     // Voucher codes and personal Wi-Fi passwords are credentials; diagnostic error.code fields stay visible.
-    if (!responseSecrets && operation.id === 'OP-047') (result as RecordData).code = '[REDACTED]';
-    if (!responseSecrets && operation.id === 'OP-044') for (const voucher of (result as { data: RecordData[] }).data) voucher.code = '[REDACTED]';
+    if (!responseSecrets && operation.id === 'OP-047') (result as RecordData).code = hideVendorSecret();
+    if (!responseSecrets && operation.id === 'OP-044') for (const voucher of (result as { data: RecordData[] }).data) voucher.code = hideVendorSecret();
     const redactGuestPassword = (guest: RecordData) => {
       const personal = guest.personalWifiPassword as RecordData | undefined;
       const field = 'password';
-      if (personal && typeof personal[field] === 'string') personal[field] = '[REDACTED]';
+      if (personal && typeof personal[field] === 'string') personal[field] = hideVendorSecret();
     };
     if (!responseSecrets && operation.id === 'OP-075') redactGuestPassword(result as RecordData);
     if (!responseSecrets && operation.id === 'OP-074') for (const guest of (result as { data: RecordData[] }).data) redactGuestPassword(guest);

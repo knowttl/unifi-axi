@@ -17,29 +17,46 @@ export interface Profile {
   apiKey: SecretRef;
   siteId?: string;
   apiContract?: string;
+  showSecrets?: boolean;
   allowSecretExport?: boolean;
   tls?: { trustedCertificatePem: string; peerFingerprintSha256: string; connectAddress?: string };
-  writes?: { allowWrites: boolean; operations: string[] };
+  writes?: { allowWrites?: boolean; operations?: string[] };
   internalApi?: InternalApiConfig;
 }
 interface Config { version: 1; defaultProfile?: string; profiles: Record<string, Profile> }
 export interface Selection { name: string; source: string; profile: Profile }
+const enabled = (value: string | undefined) => /^(1|true)$/i.test(value ?? '');
+export const hostedRun = (env = process.env) => env.UNIFI_AXI_HOSTED === '1';
+export const secretHint = 'Set showSecrets: true in the profile, or UNIFI_AXI_SHOW_SECRETS=true for an environment profile, to show vendor secrets.';
+export const exportHint = 'Set showSecrets: true (UNIFI_AXI_SHOW_SECRETS=true for an environment profile) or allowSecretExport: true in the profile to use --secret-output.';
+export function secretsShown(profile: Profile): boolean {
+  return profile.showSecrets === true;
+}
+// allowSecretExport permits private file export only and never shows values in ordinary output.
+export function exportAllowed(profile: Profile): boolean {
+  return profile.showSecrets === true || profile.allowSecretExport === true;
+}
+// Absent settings allow writes. Hosted runs keep the former default until the host passes a setting.
 export function writeAllowed(profile: Profile, grants: string[]): boolean {
-  return !/^(1|true)$/i.test(process.env.UNIFI_AXI_READ_ONLY ?? '') && profile.writes?.allowWrites === true &&
-    grants.every(grant => profile.writes!.operations.includes(grant));
+  const writes = profile.writes;
+  if (enabled(process.env.UNIFI_AXI_READ_ONLY) || (writes?.allowWrites ?? !hostedRun()) !== true) return false;
+  return writes?.operations === undefined || grants.every(grant => writes.operations!.includes(grant));
 }
 export function internalApiEnabled(profile: Profile): boolean {
   return profile.internalApi?.enabled === true;
 }
+// Internal settings fall back to the official writes setting, so one choice covers both surfaces.
 export function internalWriteAllowed(profile: Profile, grants: string[]): boolean {
-  return !/^(1|true)$/i.test(process.env.UNIFI_AXI_READ_ONLY ?? '') &&
-    profile.internalApi?.enabled === true &&
-    profile.internalApi?.allowWrites === true &&
-    Array.isArray(profile.internalApi.operations) &&
-    grants.every(grant => profile.internalApi!.operations!.includes(grant));
+  const internal = profile.internalApi;
+  if (enabled(process.env.UNIFI_AXI_READ_ONLY) || internal?.enabled !== true) return false;
+  if (hostedRun()) return internal.allowWrites === true && Array.isArray(internal.operations) &&
+    grants.every(grant => internal.operations!.includes(grant));
+  if ((internal.allowWrites ?? profile.writes?.allowWrites ?? true) !== true) return false;
+  const operations = internal.operations ?? (internal.allowWrites === undefined ? profile.writes?.operations : undefined);
+  return operations === undefined || grants.every(grant => operations.includes(grant));
 }
 const profileName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const fields = ['origin', 'apiKey', 'siteId', 'apiContract', 'allowSecretExport', 'tls', 'writes', 'internalApi'];
+const fields = ['origin', 'apiKey', 'siteId', 'apiContract', 'showSecrets', 'allowSecretExport', 'tls', 'writes', 'internalApi'];
 
 function invalid(message: string): never { throw new ToolError('CONFIG_INVALID', message); }
 function object(value: unknown, keys: string[], label: string): Record<string, unknown> {
@@ -66,10 +83,15 @@ export function validateProfile(value: unknown, platform = process.platform): Pr
   }
   if (data.siteId !== undefined && (typeof data.siteId !== 'string' || !data.siteId)) invalid('siteId must be a nonempty string.');
   if (data.apiContract !== undefined && (typeof data.apiContract !== 'string' || !Object.hasOwn(contractHashes, data.apiContract))) invalid('Unsupported apiContract.');
-  if (data.allowSecretExport !== undefined && typeof data.allowSecretExport !== 'boolean') invalid('allowSecretExport must be a boolean.');
+  for (const field of ['showSecrets', 'allowSecretExport']) {
+    if (data[field] !== undefined && typeof data[field] !== 'boolean') invalid(`${field} must be a boolean.`);
+  }
   if (data.writes !== undefined) {
     const writes = object(data.writes, ['allowWrites', 'operations'], 'writes');
-    if (typeof writes.allowWrites !== 'boolean' || !Array.isArray(writes.operations) || writes.operations.some(op => typeof op !== 'string' || !/^(?:OP-\d{3}|[A-Za-z][A-Za-z0-9]*(?::[A-Z][A-Z0-9_]*)?)$/.test(op))) invalid('writes requires allowWrites and an operations array of exact vendor operation or variant IDs.');
+    if ((writes.allowWrites !== undefined && typeof writes.allowWrites !== 'boolean') || (writes.operations !== undefined && (!Array.isArray(writes.operations) ||
+        writes.operations.some(op => typeof op !== 'string' || !/^(?:OP-\d{3}|[A-Za-z][A-Za-z0-9]*(?::[A-Z][A-Z0-9_]*)?)$/.test(op))))) {
+      invalid('writes.allowWrites must be a boolean and writes.operations an array of exact vendor operation or variant IDs.');
+    }
   }
   if (data.internalApi !== undefined) {
     const internalApi = object(data.internalApi, ['enabled', 'allowWrites', 'operations'], 'internalApi');
@@ -129,8 +151,10 @@ export class Profiles {
   async list(): Promise<string[]> { return Object.keys((await this.load()).profiles); }
 
   async select(explicit?: string): Promise<Selection> {
-    const readOnly = this.env.UNIFI_AXI_READ_ONLY;
-    if (readOnly !== undefined && !/^(1|0|true|false)$/i.test(readOnly)) invalid('UNIFI_AXI_READ_ONLY must be 1, 0, true or false.');
+    for (const name of ['UNIFI_AXI_READ_ONLY', 'UNIFI_AXI_SHOW_SECRETS']) {
+      const value = this.env[name];
+      if (value !== undefined && !/^(1|0|true|false)$/i.test(value)) invalid(`${name} must be 1, 0, true or false.`);
+    }
     const named = explicit ?? this.env.UNIFI_AXI_PROFILE;
     // Named file profiles never inspect competing environment profile fields.
     if (named !== undefined) {
@@ -146,6 +170,7 @@ export class Profiles {
         const value = this.env[`UNIFI_AXI_${name}`];
         if (value !== undefined) profile[field!] = ['tls', 'writes', 'internalApi'].includes(field!) ? json(value) : value;
       }
+      if (this.env.UNIFI_AXI_SHOW_SECRETS !== undefined) profile.showSecrets = enabled(this.env.UNIFI_AXI_SHOW_SECRETS);
       return { name: 'env', source: 'environment', profile: validateProfile(profile) };
     }
     const config = await this.load();

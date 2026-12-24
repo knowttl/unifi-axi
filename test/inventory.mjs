@@ -208,7 +208,7 @@ export async function verifyInventory({ cli, seed }) {
       references: [{ referenceId: id }, { referenceId: secondId }] }] };
     serve(url => url.pathname.endsWith('/references') ? references : network);
     const result = await cli(['network', 'references', '--site', site, '--network-id', id]);
-    assert.deepEqual(result, { api: { applicationVersion: version, contract: version, status: 'verified', writesAvailable: false },
+    assert.deepEqual(result, { api: { applicationVersion: version, contract: version, status: 'verified', writesAvailable: process.platform !== 'win32' },
       selectedSite: site, network: { id, name: network.name }, references });
     serve(() => ({ ...network, metadata: null }));
     assert.equal((await cli(['network', 'show', '--site', site, '--network-id', id], 1)).error.code, 'RESPONSE_INVALID');

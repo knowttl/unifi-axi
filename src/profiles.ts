@@ -29,6 +29,10 @@ const enabled = (value: string | undefined) => /^(1|true)$/i.test(value ?? '');
 export const hostedRun = (env = process.env) => env.UNIFI_AXI_HOSTED === '1';
 export const secretHint = 'Set showSecrets: true in the profile, or UNIFI_AXI_SHOW_SECRETS=true for an environment profile, to show vendor secrets.';
 export const exportHint = 'Set showSecrets: true (UNIFI_AXI_SHOW_SECRETS=true for an environment profile) or allowSecretExport: true in the profile to use --secret-output.';
+// A hosted run without the showSecrets switch prints what it printed before the switch existed.
+export function earlierSecrets(profile: Profile): boolean {
+  return hostedRun() && profile.showSecrets === undefined;
+}
 export function secretsShown(profile: Profile): boolean {
   return profile.showSecrets === true;
 }

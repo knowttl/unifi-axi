@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { encode } from '@toon-format/toon';
 import { catalogue, readOperations, requireOperationContract, parameterFlag, description, guidance, examplesFor, type Operation, type Parameter } from './catalogue.js';
-import { Profiles, configPath, exportAllowed, exportHint, secretHint, secretsShown } from './profiles.js';
+import { Profiles, configPath, earlierSecrets, exportAllowed, exportHint, secretHint, secretsShown } from './profiles.js';
 import { Redactor, ToolError } from './security.js';
 import { application, sites, selectSite } from './application.js';
 import { readOperation } from './reads.js';
@@ -227,7 +227,11 @@ export async function main(args: string[]): Promise<number> {
     const redactor = new Redactor();
     try {
       const profiles = new Profiles(configPath(values.config));
-      if (seen.has('execute') && secretsShown((await profiles.select(values.profile)).profile)) redactor.showVendorSecrets();
+      if (seen.has('execute')) {
+        const { profile } = await profiles.select(values.profile);
+        if (secretsShown(profile)) redactor.showVendorSecrets();
+        if (earlierSecrets(profile)) redactor.keepEarlierNotice();
+      }
       const result = await writeInternalOperation(profiles, values.profile, redactor, internalOp, values, seen.has('execute'));
       console.log(writeOutput(redactor, result, seen.has('execute')));
       return 'error' in result ? 1 : 0;
@@ -288,7 +292,11 @@ export async function main(args: string[]): Promise<number> {
     try {
       const profiles = new Profiles(configPath(values.config));
       const executed = !operation || seen.has('execute');
-      if (executed && secretsShown((await profiles.select(values.profile)).profile)) redactor.showVendorSecrets();
+      if (executed) {
+        const { profile } = await profiles.select(values.profile);
+        if (secretsShown(profile)) redactor.showVendorSecrets();
+        if (earlierSecrets(profile)) redactor.keepEarlierNotice();
+      }
       const result = operation ? await writeOperation(profiles, values.profile, redactor, operation, values, seen.has('execute')) :
         await inspectWrite(profiles, values.profile, redactor, values['request-id']!, command === 'write reconcile');
       console.log(writeOutput(redactor, result, executed));
@@ -329,6 +337,7 @@ export async function main(args: string[]): Promise<number> {
       const shown = secretsShown(selected.profile);
       if (values['secret-output'] && !exportAllowed(selected.profile)) throw new ToolError('SECRET_EXPORT_DENIED', exportHint);
       if (shown) redactor.showVendorSecrets();
+      if (earlierSecrets(selected.profile)) redactor.keepEarlierNotice();
       const secret = await profiles.secret(selected.profile, redactor);
       if (command === 'auth status') {
         const ref = selected.profile.apiKey;

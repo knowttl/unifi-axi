@@ -1,7 +1,7 @@
 import { connect, checkServerIdentity } from 'node:tls';
 import { Agent, request } from 'node:https';
 import { isIP } from 'node:net';
-import type { Profile } from './profiles.js';
+import { earlierSecrets, type Profile } from './profiles.js';
 import { Redactor, ToolError } from './security.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -32,7 +32,7 @@ export class UpstreamError extends ToolError {
   }
 }
 
-function vendorFailure(status: number, text: string, apiKey: string, mutation?: Mutation): UpstreamError {
+function vendorFailure(status: number, text: string, apiKey: string, mutation?: Mutation, earlier = false): UpstreamError {
   const redactor = new Redactor();
   redactor.register(apiKey);
   if (mutation?.body) {
@@ -49,9 +49,16 @@ function vendorFailure(status: number, text: string, apiKey: string, mutation?: 
   try { body = JSON.parse(text); } catch { body = null; }
   const upstream: VendorFailure = { status };
   const clean = (value: string) => String(redactor.payload(value)).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 1000);
-  if (body && typeof body === 'object') {
+  // A refused write may answer with a list of errors. The first one that names a reason is used, or else
+  // the hidden list as text. A hosted run without the switch prints only what it printed before.
+  const refused = mutation && [401, 403].includes(status);
+  const record = Array.isArray(body) && refused && !earlier
+    ? body.find((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object' && ['code', 'message', 'requestId'].some(key => typeof entry[key] === 'string'))
+    : body;
+  if (Array.isArray(body) && refused && !earlier && record === undefined) upstream.message = clean(JSON.stringify(redactor.payload(body))).trim();
+  else if (record && typeof record === 'object') {
     for (const key of ['code', 'message', 'requestId'] as const) {
-      const value = (body as Record<string, unknown>)[key];
+      const value = (record as Record<string, unknown>)[key];
       if (typeof value === 'string') upstream[key] = clean(value);
     }
   } else if (mutation && [401, 403].includes(status) && text.trim()) upstream.message = clean(text).trim();
@@ -153,7 +160,7 @@ async function requestJson(profile: Profile, apiKey: string, path: string, expir
     if (mutation) await mutation.beforeSend();
     return await new Promise<unknown>((resolve, reject) => {
       let failedStatus: number | undefined;
-      const failedRead = (error: unknown) => reject(failedStatus === undefined ? error : vendorFailure(failedStatus, '', apiKey, mutation));
+      const failedRead = (error: unknown) => reject(failedStatus === undefined ? error : vendorFailure(failedStatus, '', apiKey, mutation, earlierSecrets(profile)));
       const call = request(new URL(path, origin), {
         method: mutation?.method ?? 'GET', agent,
         headers: { 'X-API-KEY': apiKey, Accept: 'application/json',
@@ -182,7 +189,7 @@ async function requestJson(profile: Profile, apiKey: string, path: string, expir
         });
         response.once('error', failedRead);
         response.once('end', () => {
-          if (failed) { reject(vendorFailure(status, Buffer.concat(chunks).toString('utf8'), apiKey, mutation)); return; }
+          if (failed) { reject(vendorFailure(status, Buffer.concat(chunks).toString('utf8'), apiKey, mutation, earlierSecrets(profile))); return; }
           if (mutation?.bodyless || (mutation && mutation.body === undefined && size === 0)) { resolve(null); return; }
           try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new ToolError('RESPONSE_INVALID', 'API response is not JSON.')); }
         });

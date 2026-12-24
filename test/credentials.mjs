@@ -55,7 +55,11 @@ Set-Acl -LiteralPath $p -AclObject $acl
     assert.equal(result.status, 0, result.stderr);
   }
   const write = (path, value) => { writeFileSync(path, value, { mode: 0o600 }); protectWindows(path); };
-  const configurer = path => (profiles = {}, defaultProfile) => write(path, JSON.stringify({ version: 1, profiles, ...(defaultProfile ? { defaultProfile } : {}) }));
+  const showing = new Map();
+  const configurer = path => (profiles = {}, defaultProfile) => {
+    showing.set(path, Object.values(profiles).some(profile => profile?.showSecrets === true));
+    write(path, JSON.stringify({ version: 1, profiles, ...(defaultProfile ? { defaultProfile } : {}) }));
+  };
   const configure = configurer(config);
   configure();
 
@@ -80,7 +84,7 @@ Set-Acl -LiteralPath $p -AclObject $acl
     assert.equal(existsSync(env.UNIFI_AXI_TEST_NETWORK_LOG), false, 'Offline command attempted network');
     if (code === 99) return { interrupted: true };
     const result = decode(stdout);
-    coverage?.observe(args, result, vendor.exchanges.slice(firstExchange), vendor.previews);
+    coverage?.observe(args, result, vendor.exchanges.slice(firstExchange), vendor.previews, showing.get(configPath));
     return result;
   };
   const primary = { exchanges: [], previews: new Map(), requests: [],

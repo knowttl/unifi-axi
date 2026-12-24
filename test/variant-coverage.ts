@@ -36,8 +36,9 @@ const names: Record<string, string> = {
   'OP-066': 'vpnServers', 'OP-067': 'vpnTunnels', 'OP-068': 'wans', 'OP-069': 'wifiBroadcasts', 'OP-072': 'wifiBroadcast',
   'OP-074': 'guests', 'OP-075': 'guest',
 };
-const confidential = new Set(['apiKey', 'api-key', 'api_key', 'authorization', 'password', 'passphrase', 'token',
+const credentialKeys = new Set(['apiKey', 'api-key', 'api_key', 'authorization', 'token',
   'accessToken', 'refreshToken', 'clientSecret', 'privateKey']);
+const vendorSecretKeys = new Set(['password', 'passphrase']);
 const object = (value: unknown): RecordValue | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : undefined;
 const parts = (pointer: string) => pointer === '' ? [] : pointer.slice(1).split('/').map(part => part.replaceAll('~1', '/').replaceAll('~0', '~'));
@@ -100,14 +101,14 @@ export class VariantCoverage {
     });
   }
 
-  private redact(value: Value, operation: string): Value {
+  private redact(value: Value, operation: string, shown: boolean): Value {
     if (typeof value === 'string') {
       for (const secret of [this.secret, JSON.stringify(this.secret).slice(1, -1), encodeURIComponent(this.secret)]) {
         if (secret) value = value.split(secret).join('[REDACTED]');
       }
       return value;
     }
-    if (Array.isArray(value)) return value.map(child => this.redact(child, operation));
+    if (Array.isArray(value)) return value.map(child => this.redact(child, operation, shown));
     if (value !== null && typeof value === 'object') {
       let fields = Object.entries(value);
       if (value.id && ['OP-066', 'OP-067', 'OP-068'].includes(operation)) {
@@ -117,13 +118,13 @@ export class VariantCoverage {
             .filter(([field]) => field === 'origin' || (field === 'source' && operation === 'OP-067' && object(child)!.origin === 'DERIVED'))) : child]);
       }
       return Object.fromEntries(fields.map(([key, child]) =>
-        [key, confidential.has(key) || (key === 'code' && ['OP-044', 'OP-047'].includes(operation))
-          ? '[REDACTED]' : this.redact(child, operation)]));
+        [key, credentialKeys.has(key) || (!shown && (vendorSecretKeys.has(key) || (key === 'code' && ['OP-044', 'OP-047'].includes(operation))))
+          ? '[REDACTED]' : this.redact(child, operation, shown)]));
     }
     return value;
   }
 
-  observe(args: string[], output: unknown, exchanges: Exchange[], previews: Map<string, Value>): void {
+  observe(args: string[], output: unknown, exchanges: Exchange[], previews: Map<string, Value>, showSecrets = false): void {
     const result = object(output);
     if (!result || result.error) return;
     const operation = catalogue.find(operation => operation.command.split(' ').every((word, index) => args[index] === word));
@@ -135,6 +136,7 @@ export class VariantCoverage {
     const previewKey = `${operation.id}:${version}`;
     if (preview) { previews.set(previewKey, preview.body!); return; }
     const write = object(result.write);
+    const shown = showSecrets && !write;
     if (write && write.outcome !== (['OP-016', 'OP-022', 'OP-023'].includes(operation.id) ? 'accepted' : 'verified')) return;
     const path = new RegExp(`^/proxy/network/integration${operation.path.replace(/\{[^}]+\}/g, '[^/]+')}$`);
     const published = write ? previews.get(previewKey) : result[names[operation.id]!];
@@ -194,10 +196,10 @@ export class VariantCoverage {
           if (variant.kind === 'schema_root' && (!record || !Object.keys(record).length)) continue;
           if (!write || position.direction === 'request') {
             const visible = at(publishedPage ?? published, witness.location);
-            const redacted = this.redact(witness.value, operation.id);
+            const redacted = this.redact(witness.value, operation.id, shown);
             if (visible === undefined) continue;
             if (variant.kind === 'schema_root' && page) {
-              records ??= pages.flatMap(({ data }) => data.map(record => this.redact(record, operation.id)));
+              records ??= pages.flatMap(({ data }) => data.map(record => this.redact(record, operation.id, shown)));
               assert.deepEqual(published, records);
               assert.equal(result.count, records.length);
               assert.equal(result.offset, pages[0]?.metadata.offset);

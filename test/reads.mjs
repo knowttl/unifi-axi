@@ -104,12 +104,14 @@ export async function verifyReads({ cli, configure, trusted, seed, requests, ins
   assert.equal(peak, 2, 'At most two authenticated reads arrive concurrently');
 
   seed(() => info);
-  await assert.rejects(readJson(trusted, 'synthetic-budget-key', '/v1/info', { deadline: Date.now() + 1000, bytes: 1 }),
+  await assert.rejects(readJson(trusted, 'synthetic-budget-key', '/v1/info', { deadline: Date.now() + 30_000, bytes: 1 }),
     error => error.code === 'READ_INCOMPLETE', 'Aggregate response byte budget is enforced');
 
   seed((request, response) => { response.writeHead(429, { 'Retry-After': '2' }); response.end(); });
-  await assert.rejects(readJson(trusted, 'synthetic-budget-key', '/v1/info', { deadline: Date.now() + 1000, bytes: 1000 }),
+  const retried = performance.now();
+  await assert.rejects(readJson(trusted, 'synthetic-budget-key', '/v1/info', { deadline: Date.now() + 1500, bytes: 1000 }),
     error => error.code === 'TIMEOUT', 'Retry delay cannot exceed the overall deadline');
+  assert.ok(performance.now() - retried < 2000, 'A retry delay past the deadline is refused without waiting');
   assert.equal(requests().length, 1);
 
   seed((request, response) => { response.write('{'); });

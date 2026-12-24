@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.2.2...unifi-axi-v0.2.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* hide in hosted runs at least what 0.1 hid ([#89](https://github.com/knowttl/unifi-axi/issues/89)) ([914a24a](https://github.com/knowttl/unifi-axi/commit/914a24a53d3aa5a7eb8af92abeb9a59218505849))
+
 ## [0.2.2](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.2.1...unifi-axi-v0.2.2) (2026-12-24)
 
 

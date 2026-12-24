@@ -118,3 +118,25 @@ test('uses the certificate DNS name with a pinned IP connection destination', as
   assert.deepEqual(await readJson(fixture.profile, 'synthetic-key', '/v1/info'), { applicationVersion: '11.0.97' });
   assert.equal(fixture.requests.length, 1);
 });
+
+for (const [name, body, expected] of [
+  ['a list with a reason', [{ code: 'FORBIDDEN', message: 'Denied for synthetic-key' }], { code: 'FORBIDDEN', message: 'Denied for [REDACTED]' }],
+  ['a list without a reason', [{ detail: 'synthetic detail' }], { message: '[{"detail":"synthetic detail"}]' }],
+]) {
+  test(`keeps the reason of a refused write that answers with ${name}, and prints only main's fields in a hosted run without the switch`, async t => {
+    const peer = { leaf: '', address: '' };
+    const fixture = await service(t, (request, response) => {
+      if (request.method === 'GET') { response.end('{}'); return; }
+      response.statusCode = 403;
+      response.end(JSON.stringify(body));
+    });
+    const send = () => sendMutation(fixture.profile, 'synthetic-key', '/v1/example', { method: 'POST', body: '{}', status: 201, peer, beforeSend: async () => {} });
+    await readJson(fixture.profile, 'synthetic-key', '/v1/info', undefined, peer);
+    await assert.rejects(send(), error => { assert.deepEqual(error.upstream, { status: 403, ...expected }); return true; });
+    process.env.UNIFI_AXI_HOSTED = '1';
+    t.after(() => { delete process.env.UNIFI_AXI_HOSTED; });
+    await assert.rejects(send(), error => { assert.deepEqual(error.upstream, { status: 403 }); return true; });
+    fixture.profile.showSecrets = false;
+    await assert.rejects(send(), error => { assert.deepEqual(error.upstream, { status: 403, ...expected }); return true; });
+  });
+}

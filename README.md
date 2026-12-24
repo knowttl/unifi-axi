@@ -267,7 +267,8 @@ Official-only mode is the default. Settings absent from Ubiquiti's official Inte
   Enable it per profile with `"internalApi": { "enabled": true }`.
 - Internal writes then follow the same write setting as official writes.
   `internalApi.allowWrites` and `internalApi.operations` (`"setClientReservation"`, `"clearClientReservation"`) are optional restrictions.
-  When `internalApi.allowWrites` is absent, `writes.allowWrites` and `writes.operations` apply.
+  When `internalApi.allowWrites` is absent, `writes.allowWrites` applies.
+  `writes.operations` applies to internal writes only when both `internalApi.allowWrites` and `internalApi.operations` are absent.
   `UNIFI_AXI_READ_ONLY=1` refuses all writes.
 - Every internal response includes explicit `apiSurface: internal` metadata and never mixes with `/proxy/network/integration` calls.
 - Schemas are version-pinned (`src/internal-schemas-11.1.61.json`); unpinned controller versions fail closed with `UNVERIFIED_API_VERSION`.

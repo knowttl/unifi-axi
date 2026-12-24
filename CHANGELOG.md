@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.2.0](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.1.4...unifi-axi-v0.2.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* A profile without a write setting can now execute writes after the usual preview and confirmation, and the controller's API key permissions decide what succeeds. A profile with internalApi.enabled: true and no write setting can now also change client reservations through the internal API. To keep the former read-only default, set "writes": { "allowWrites": false } in the profile or UNIFI_AXI_READ_ONLY=true, which also refuses internal writes, or set internalApi.allowWrites: false to refuse only those. Vendor secrets stay hidden in ordinary output unless the new showSecrets: true is set, and allowSecretExport: true still permits only --secret-output.
+
+### Features
+
+* add UI coverage ledger and opt-in internal API adapter for DHCP reservations ([#75](https://github.com/knowttl/unifi-axi/issues/75)) ([a8771c4](https://github.com/knowttl/unifi-axi/commit/a8771c47c11762271e4512ef8fc1cd643935324e))
+* allow reads and writes by default and add one switch for vendor secrets ([#84](https://github.com/knowttl/unifi-axi/issues/84)) ([e95999f](https://github.com/knowttl/unifi-axi/commit/e95999f10393abd27e9a0b27501836dcca84c6f5))
+* per-version catalogue support and Network 11.1.61 Hotspot Guest operations ([#73](https://github.com/knowttl/unifi-axi/issues/73)) ([65e4bb2](https://github.com/knowttl/unifi-axi/commit/65e4bb2245088a89f63f68b8b6e93bcf9d45741d))
+
+
+### Bug Fixes
+
+* allow hosted internal writes and list internal operations in commands ([#82](https://github.com/knowttl/unifi-axi/issues/82)) ([bdaf7ba](https://github.com/knowttl/unifi-axi/commit/bdaf7bae6d4a9d42c2d810aa3fa27080d2df0f86))
+* leave Codex config.toml untouched when installing hooks ([#83](https://github.com/knowttl/unifi-axi/issues/83)) ([4905e06](https://github.com/knowttl/unifi-axi/commit/4905e06f4d611e11198b0153ef7883b58254fdcf))
+* prepare offline checks and enforce Node test coverage ([#77](https://github.com/knowttl/unifi-axi/issues/77)) ([ab5d6cb](https://github.com/knowttl/unifi-axi/commit/ab5d6cbcb422a8fe75fcfee467fac7e33b030e19))
+* validate offline pnpm metadata before package contract checks ([#76](https://github.com/knowttl/unifi-axi/issues/76)) ([94453cd](https://github.com/knowttl/unifi-axi/commit/94453cd7dc6ed4feeaea0fd32312d818aa64ee7a))
+
 ## [0.1.4](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.1.3...unifi-axi-v0.1.4) (2026-12-09)
 
 

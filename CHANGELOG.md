@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.2.3...unifi-axi-v0.3.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* client reservation set no longer creates a record for a MAC UniFi has never seen, and no longer accepts name, note or local DNS record fields. client reservation clear now refuses an unknown client instead of reporting no-op.
+
+### Features
+
+* harden internal DHCP fixed IP reservations and record scope decision ([#91](https://github.com/knowttl/unifi-axi/issues/91)) ([574370f](https://github.com/knowttl/unifi-axi/commit/574370f68e72e00853198db78d27585b9964f9b3))
+
 ## [0.2.3](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.2.2...unifi-axi-v0.2.3) (2026-12-24)
 
 

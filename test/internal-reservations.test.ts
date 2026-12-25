@@ -58,15 +58,20 @@ interface RecordedRequest {
 
 interface FixtureOptions {
   version?: string;
+  siteRef?: string;
   initialUsers?: Row[];
   initialNetworks?: Row[];
   rawUsersPayload?: unknown;
   failMutationStatus?: number;
+  failMutationBody?: unknown;
+  failReadStatus?: number;
+  failReadBody?: unknown;
   readBackOverrideIp?: string;
 }
 
 async function createController(t: test.TestContext, options: FixtureOptions = {}) {
   const version = options.version ?? '11.1.61';
+  const activeSiteRef = options.siteRef ?? siteRef;
   const users: Row[] = (options.initialUsers ?? [
     {
       _id: existingUserId,
@@ -136,13 +141,13 @@ async function createController(t: test.TestContext, options: FixtureOptions = {
       if (url.pathname === '/proxy/network/integration/v1/sites') {
         response.end(JSON.stringify({
           offset: 0, limit: 25, count: 1, totalCount: 1,
-          data: [{ id: siteUuid, internalReference: siteRef, name: 'Default' }],
+          data: [{ id: siteUuid, internalReference: activeSiteRef, name: 'Default' }],
         }));
         return;
       }
 
-      const internalUserBase = `/proxy/network/api/s/${siteRef}/rest/user`;
-      const internalNetworkBase = `/proxy/network/api/s/${siteRef}/rest/networkconf`;
+      const internalUserBase = `/proxy/network/api/s/${activeSiteRef}/rest/user`;
+      const internalNetworkBase = `/proxy/network/api/s/${activeSiteRef}/rest/networkconf`;
 
       if (url.pathname === internalNetworkBase && request.method === 'GET') {
         response.end(JSON.stringify({ meta: { rc: 'ok' }, data: networks }));
@@ -150,6 +155,11 @@ async function createController(t: test.TestContext, options: FixtureOptions = {
       }
 
       if (url.pathname === internalUserBase && request.method === 'GET') {
+        if (options.failReadStatus) {
+          response.statusCode = options.failReadStatus;
+          response.end(JSON.stringify(options.failReadBody ?? { meta: { rc: 'error', msg: `api.err.ReadFailed ${syntheticApiKey}` }, data: [] }));
+          return;
+        }
         if (options.rawUsersPayload !== undefined) {
           response.end(JSON.stringify(options.rawUsersPayload));
           return;
@@ -175,7 +185,7 @@ async function createController(t: test.TestContext, options: FixtureOptions = {
         mutationCount++;
         if (options.failMutationStatus) {
           response.statusCode = options.failMutationStatus;
-          response.end(JSON.stringify({ message: `Injected failure ${syntheticApiKey}` }));
+          response.end(JSON.stringify(options.failMutationBody ?? { message: `Injected failure ${syntheticApiKey}` }));
           return;
         }
         const id = url.pathname.slice(`${internalUserBase}/`.length).toLowerCase();
@@ -433,6 +443,7 @@ test('set, change, and clear modify only reservation fields and leave every othe
   assert.equal(setPreview.apiSurface, 'internal');
   assert.equal(setPreview.unofficial, true);
   assert.deepEqual((setPreview.preview as Row).body, {
+    _id: secondUserId,
     use_fixedip: true,
     fixed_ip: '192.168.10.60',
     network_id: lanNetworkId,
@@ -447,7 +458,12 @@ test('set, change, and clear modify only reservation fields and leave every othe
   assert.equal(fx.users[1]!.network_id, lanNetworkId);
   assert.deepEqual(stripReservationFields(fx.users[1]!), originalOtherFields, 'Set must leave every non-reservation field untouched');
   const setPut = fx.requests.filter(req => req.method === 'PUT').at(-1)!;
-  assert.deepEqual(Object.keys(JSON.parse(setPut.body) as Row).sort(), ['fixed_ip', 'network_id', 'use_fixedip']);
+  assert.deepEqual(JSON.parse(setPut.body), {
+    _id: secondUserId,
+    use_fixedip: true,
+    fixed_ip: '192.168.10.60',
+    network_id: lanNetworkId,
+  });
 
   // 2. Change reservation to a new IP on the IoT network.
   const changeFile = fx.writeBodyFile('change.json', {
@@ -465,16 +481,23 @@ test('set, change, and clear modify only reservation fields and leave every othe
   assert.equal(fx.users[1]!.network_id, iotNetworkId);
   assert.deepEqual(stripReservationFields(fx.users[1]!), originalOtherFields, 'Change must leave every non-reservation field untouched');
 
-  // 3. Remove (clear) the reservation.
+  // 3. Remove (clear) the reservation: sends only _id and use_fixedip: false.
   const clearPreview = await fx.runCli(['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:02'], 0);
+  assert.deepEqual((clearPreview.preview as Row).body, {
+    _id: secondUserId,
+    use_fixedip: false,
+  });
   const clearExec = await fx.runCli(
     ['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:02', '--execute', '--confirm', String((clearPreview.preview as Row).confirmation), '--request-id', 'req-preserve-clear'],
     0,
   );
   assert.equal((clearExec.write as Row).outcome, 'verified');
   assert.equal(fx.users[1]!.use_fixedip, false);
-  assert.equal(fx.users[1]!.fixed_ip, '');
-  assert.equal(fx.users[1]!.network_id, '');
+  const clearPut = fx.requests.filter(req => req.method === 'PUT').at(-1)!;
+  assert.deepEqual(JSON.parse(clearPut.body), {
+    _id: secondUserId,
+    use_fixedip: false,
+  });
   assert.deepEqual(stripReservationFields(fx.users[1]!), originalOtherFields, 'Clear must leave every non-reservation field untouched');
 
   // 4. Attempting to pass non-reservation fields in set body is refused before writing.
@@ -787,4 +810,238 @@ test('internal mutation never retries on 5xx and keeps accepted when read-back m
     0,
   );
   assert.equal((accepted.write as Row).outcome, 'accepted');
+});
+
+test('regression #91-1: refuses both configured dhcpd_gateway and ip_subnet interface address', async t => {
+  const gwNetId = '65a1b2c3d4e5f60718293a60';
+  const fx = await createController(t, {
+    initialNetworks: [
+      {
+        _id: gwNetId,
+        name: 'CustomGW',
+        purpose: 'corporate',
+        ip_subnet: '192.168.60.1/24',
+        dhcpd_enabled: true,
+        dhcpd_gateway_enabled: true,
+        dhcpd_gateway: '192.168.60.254',
+      },
+    ],
+  });
+  fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true } } });
+
+  for (const [label, ip, pattern] of [
+    ['configured dhcpd_gateway', '192.168.60.254', /configured DHCP gateway/],
+    ['ip_subnet interface address', '192.168.60.1', /gateway interface address/],
+  ] as const) {
+    const file = fx.writeBodyFile(`gw-${ip}.json`, { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: ip, network_id: gwNetId });
+    const refused = await fx.runCli(['client', 'reservation', 'set', '--body-file', file], 1);
+    assert.equal((refused.error as Row).code, 'INVALID_ARGUMENT', label);
+    assert.match(String((refused.error as Row).message), pattern, label);
+  }
+  assert.equal(fx.getMutationCount(), 0);
+});
+
+test('regression #91-2: refuses non-DHCP networks, missing/unknown DHCP flags, and 0.0.0.0/0 while allowing clear', async t => {
+  const wanId = '65a1b2c3d4e5f60718293a71';
+  const vlanOnlyId = '65a1b2c3d4e5f60718293a72';
+  const dhcpOffId = '65a1b2c3d4e5f60718293a73';
+  const missingDhcpId = '65a1b2c3d4e5f60718293a74';
+  const missingPurposeId = '65a1b2c3d4e5f60718293a75';
+  const zeroSubnetId = '65a1b2c3d4e5f60718293a76';
+
+  const fx = await createController(t, {
+    initialUsers: [
+      {
+        _id: existingUserId,
+        mac: 'aa:bb:cc:dd:ee:01',
+        name: 'LegacyClient',
+        use_fixedip: true,
+        fixed_ip: '192.168.20.50',
+        network_id: dhcpOffId,
+      },
+      {
+        _id: secondUserId,
+        mac: 'aa:bb:cc:dd:ee:02',
+        name: 'Laptop',
+        use_fixedip: false,
+      },
+    ],
+    initialNetworks: [
+      { _id: wanId, name: 'WAN', purpose: 'wan', ip_subnet: '203.0.113.1/24', dhcpd_enabled: true },
+      { _id: vlanOnlyId, name: 'VLANOnly', purpose: 'vlan-only', ip_subnet: '192.168.30.1/24', dhcpd_enabled: true },
+      { _id: dhcpOffId, name: 'NoDHCP', purpose: 'corporate', ip_subnet: '192.168.20.1/24', dhcpd_enabled: false },
+      { _id: missingDhcpId, name: 'UnknownDHCP', purpose: 'corporate', ip_subnet: '192.168.40.1/24' },
+      { _id: missingPurposeId, name: 'UnknownPurpose', ip_subnet: '192.168.50.1/24', dhcpd_enabled: true },
+      { _id: zeroSubnetId, name: 'ZeroSubnet', purpose: 'corporate', ip_subnet: '0.0.0.0/0', dhcpd_enabled: true },
+    ],
+  });
+  fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true } } });
+
+  for (const [label, netId, ip, pattern] of [
+    ['purpose wan', wanId, '203.0.113.50', /purpose/],
+    ['purpose vlan-only', vlanOnlyId, '192.168.30.50', /purpose/],
+    ['dhcpd_enabled false', dhcpOffId, '192.168.20.60', /dhcpd_enabled/],
+    ['dhcpd_enabled missing', missingDhcpId, '192.168.40.60', /dhcpd_enabled/],
+    ['purpose missing', missingPurposeId, '192.168.50.60', /purpose/],
+    ['0.0.0.0/0 subnet', zeroSubnetId, '10.0.0.5', /unusable DHCP subnet/],
+  ] as const) {
+    const file = fx.writeBodyFile(`net-${netId}.json`, { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: ip, network_id: netId });
+    const refused = await fx.runCli(['client', 'reservation', 'set', '--body-file', file], 1);
+    assert.equal((refused.error as Row).code, 'INVALID_ARGUMENT', label);
+    assert.match(String((refused.error as Row).message), pattern, label);
+  }
+  assert.equal(fx.getMutationCount(), 0);
+
+  // Removing an existing reservation on a DHCP-disabled network must still succeed.
+  const clearPreview = await fx.runCli(['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:01'], 0);
+  const clearExec = await fx.runCli(
+    ['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:01', '--execute', '--confirm', String((clearPreview.preview as Row).confirmation), '--request-id', 'req-clear-dhcp-off'],
+    0,
+  );
+  assert.equal((clearExec.write as Row).outcome, 'verified');
+  assert.equal(fx.getMutationCount(), 1);
+});
+
+test('regression #91-3: replaying a completed request-id reconciles read-only even after another client takes the IP', async t => {
+  const fx = await createController(t);
+  fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true } } });
+
+  const bodyFile = fx.writeBodyFile('replay-conflict.json', {
+    mac: 'aa:bb:cc:dd:ee:02',
+    fixed_ip: '192.168.10.60',
+    network_id: lanNetworkId,
+  });
+  const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0);
+  const confirm = String((preview.preview as Row).confirmation);
+  const executed = await fx.runCli(
+    ['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', confirm, '--request-id', 'req-replay-later-conflict'],
+    0,
+  );
+  assert.equal((executed.write as Row).outcome, 'verified');
+  assert.equal(fx.getMutationCount(), 1);
+
+  // Simulate another client later taking 192.168.10.60 while Laptop moved away.
+  fx.users[0]!.fixed_ip = '192.168.10.60';
+  fx.users[1]!.use_fixedip = false;
+
+  const replay = await fx.runCli(
+    ['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', confirm, '--request-id', 'req-replay-later-conflict'],
+    0,
+  );
+  assert.equal((replay.reconciliation as Row).readOnly, true);
+  assert.equal(fx.getMutationCount(), 1, 'Replay must reconcile read-only and send zero PUTs');
+});
+
+test('regression #91-5: null optional fields on unrelated records do not fail reads or writes, while null on target network still refuses', async t => {
+  const thirdUserId = '507f1f77bcf86cd799439033';
+  const nullTargetNetId = '65a1b2c3d4e5f60718293a88';
+  const fx = await createController(t, {
+    initialUsers: [
+      {
+        _id: existingUserId,
+        mac: 'aa:bb:cc:dd:ee:01',
+        name: 'NAS',
+        use_fixedip: true,
+        fixed_ip: '192.168.10.50',
+        network_id: lanNetworkId,
+      },
+      {
+        _id: secondUserId,
+        mac: 'aa:bb:cc:dd:ee:02',
+        name: 'Laptop',
+        use_fixedip: false,
+      },
+      {
+        _id: thirdUserId,
+        mac: 'aa:bb:cc:dd:ee:03',
+        site_id: null,
+        name: null,
+        hostname: null,
+        note: null,
+        use_fixedip: null,
+        fixed_ip: null,
+        network_id: null,
+        local_dns_record_enabled: null,
+        local_dns_record: null,
+        blocked: null,
+      },
+    ],
+    initialNetworks: [
+      {
+        _id: lanNetworkId,
+        name: 'LAN',
+        purpose: 'corporate',
+        ip_subnet: '192.168.10.1/24',
+        dhcpd_enabled: true,
+        dhcpd_gateway_enabled: null,
+        dhcpd_gateway: null,
+      },
+      {
+        _id: nullTargetNetId,
+        name: null,
+        purpose: 'corporate',
+        ip_subnet: null,
+        dhcpd_enabled: null,
+        dhcpd_gateway_enabled: null,
+        dhcpd_gateway: null,
+      },
+    ],
+  });
+  fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true } } });
+
+  const listed = await fx.runCli(['client', 'reservation', 'list', '--all'], 0);
+  assert.equal(listed.count, 3);
+
+  // Write to valid LAN succeeds despite null fields on unrelated client & unrelated network.
+  const okFile = fx.writeBodyFile('null-ok.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: lanNetworkId });
+  const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', okFile], 0);
+  assert.equal((preview.preview as Row).outcome, 'preview');
+
+  // Write to target network with null dhcpd_enabled / ip_subnet still refuses.
+  const badNetFile = fx.writeBodyFile('null-bad-net.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.61', network_id: nullTargetNetId });
+  const refused = await fx.runCli(['client', 'reservation', 'set', '--body-file', badNetFile], 1);
+  assert.equal((refused.error as Row).code, 'INVALID_ARGUMENT');
+  assert.equal(fx.getMutationCount(), 0);
+});
+
+test('regression #91-6: preserves controller meta.msg on error responses after secret redaction', async t => {
+  // 1. Write 400 error with meta.msg containing API key.
+  const fxWrite = await createController(t, {
+    failMutationStatus: 400,
+    failMutationBody: { meta: { rc: 'error', msg: `api.err.FixedIpAlreadyUsed ${syntheticApiKey}` }, data: [] },
+  });
+  fxWrite.writeConfig({ lab: { ...fxWrite.baseProfile, internalApi: { enabled: true } } });
+  const bodyFile = fxWrite.writeBodyFile('meta-msg.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: lanNetworkId });
+  const preview = await fxWrite.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0);
+  const rejected = await fxWrite.runCli(
+    ['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', String((preview.preview as Row).confirmation), '--request-id', 'req-meta-msg'],
+    1,
+  );
+  assert.equal((rejected.error as Row).code, 'WRITE_REJECTED');
+  assert.equal((rejected.upstream as Row).status, 400);
+  assert.equal((rejected.upstream as Row).message, 'api.err.FixedIpAlreadyUsed [REDACTED]');
+
+  // 2. Read 403 error with meta.msg containing API key.
+  const fxRead = await createController(t, {
+    failReadStatus: 403,
+    failReadBody: { meta: { rc: 'error', msg: `api.err.NoPermission ${syntheticApiKey}` }, data: [] },
+  });
+  fxRead.writeConfig({ lab: { ...fxRead.baseProfile, internalApi: { enabled: true } } });
+  const readErr = await fxRead.runCli(['client', 'reservation', 'list'], 1);
+  assert.equal((readErr.error as Row).code, 'UPSTREAM_ERROR');
+  assert.equal((readErr.upstream as Row).message, 'api.err.NoPermission [REDACTED]');
+});
+
+test('regression #91-8: refuses unsafe site internalReference values that could escape /api/s/', async t => {
+  for (const badSiteRef of ['.', '..', '../integration', 'default/../../integration']) {
+    const fx = await createController(t, { siteRef: badSiteRef });
+    fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true } } });
+    const refused = await fx.runCli(['client', 'reservation', 'list'], 1);
+    assert.equal((refused.error as Row).code, 'RESPONSE_INVALID', badSiteRef);
+    assert.equal(
+      fx.requests.some(req => req.path.startsWith('/proxy/network/api/')),
+      false,
+      `Unsafe site reference ${badSiteRef} must never call /proxy/network/api/`,
+    );
+  }
 });

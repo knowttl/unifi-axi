@@ -172,12 +172,18 @@ function validateIpv4Host(ip: string): void {
   }
 }
 
-function validateIpInNetwork(ip: string, network: InternalNetworkRecord): void {
-  const label = typeof network.name === 'string' && network.name ? `${network.name} (${network._id})` : network._id;
+function cleanControllerText(value: string, redactor: Redactor, maxLength = 200): string {
+  return String(redactor.payload(value)).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, maxLength);
+}
+
+function validateIpInNetwork(ip: string, network: InternalNetworkRecord, redactor: Redactor): void {
+  const safeName = typeof network.name === 'string' && network.name ? cleanControllerText(network.name, redactor, 120) : '';
+  const label = safeName ? `${safeName} (${network._id})` : network._id;
 
   if (typeof network.purpose !== 'string' || !dhcpAllowedPurposes.has(network.purpose)) {
+    const safePurpose = typeof network.purpose === 'string' ? JSON.stringify(cleanControllerText(network.purpose, redactor, 64)) : JSON.stringify(network.purpose ?? null);
     throw new ToolError('INVALID_ARGUMENT',
-      `Network ${label} does not run client DHCP (purpose is ${JSON.stringify(network.purpose ?? null)}).`);
+      `Network ${label} does not run client DHCP (purpose is ${safePurpose}).`);
   }
   if (network.dhcpd_enabled !== true) {
     throw new ToolError('INVALID_ARGUMENT',
@@ -188,17 +194,18 @@ function validateIpInNetwork(ip: string, network: InternalNetworkRecord): void {
   if (typeof subnet !== 'string') {
     throw new ToolError('INVALID_ARGUMENT', `Network ${label} does not define an IPv4 subnet.`);
   }
+  const safeSubnet = cleanControllerText(subnet, redactor, 64);
   const match = subnet.match(cidrPattern);
   if (!match || isIP(match[1]!) !== 4) {
-    throw new ToolError('RESPONSE_INVALID', `Network ${label} returned an invalid ip_subnet: ${subnet}`);
+    throw new ToolError('RESPONSE_INVALID', `Network ${label} returned an invalid ip_subnet: ${safeSubnet}`);
   }
   const prefix = Number(match[2]);
   if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
-    throw new ToolError('RESPONSE_INVALID', `Network ${label} returned an invalid ip_subnet prefix: ${subnet}`);
+    throw new ToolError('RESPONSE_INVALID', `Network ${label} returned an invalid ip_subnet prefix: ${safeSubnet}`);
   }
   const subnetInt = ipv4ToUint32(match[1]!);
   if (prefix === 0 || prefix > 30 || subnetInt === 0) {
-    throw new ToolError('INVALID_ARGUMENT', `Network ${label} has an unusable DHCP subnet (${subnet}).`);
+    throw new ToolError('INVALID_ARGUMENT', `Network ${label} has an unusable DHCP subnet (${safeSubnet}).`);
   }
 
   const ipInt = ipv4ToUint32(ip);
@@ -207,13 +214,13 @@ function validateIpInNetwork(ip: string, network: InternalNetworkRecord): void {
   const broadcastAddr = (networkAddr | (~mask >>> 0)) >>> 0;
 
   if (((ipInt & mask) >>> 0) !== networkAddr) {
-    throw new ToolError('INVALID_ARGUMENT', `Address ${ip} is outside network ${label} (${subnet}).`);
+    throw new ToolError('INVALID_ARGUMENT', `Address ${ip} is outside network ${label} (${safeSubnet}).`);
   }
   if (ipInt === networkAddr || ipInt === broadcastAddr) {
-    throw new ToolError('INVALID_ARGUMENT', `Address ${ip} is the network or broadcast address of ${label} (${subnet}).`);
+    throw new ToolError('INVALID_ARGUMENT', `Address ${ip} is the network or broadcast address of ${label} (${safeSubnet}).`);
   }
   if (subnetInt !== networkAddr && ipInt === subnetInt) {
-    throw new ToolError('INVALID_ARGUMENT', `Address ${ip} is the gateway interface address of ${label} (${subnet}).`);
+    throw new ToolError('INVALID_ARGUMENT', `Address ${ip} is the gateway interface address of ${label} (${safeSubnet}).`);
   }
   if (network.dhcpd_gateway_enabled === true) {
     if (typeof network.dhcpd_gateway !== 'string' || isIP(network.dhcpd_gateway) !== 4 || network.dhcpd_gateway.includes('%')) {
@@ -235,29 +242,29 @@ function getSchemaBundle(version: string): { bundle: InternalSchemaBundle; schem
   return { bundle, schemaHash };
 }
 
-function metaMsgDetail(payload: unknown): string {
+function metaMsgDetail(payload: unknown, redactor: Redactor): string {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
   const meta = (payload as Record<string, unknown>).meta;
   if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return '';
   const msg = (meta as Record<string, unknown>).msg;
   if (typeof msg !== 'string' || !msg.trim()) return '';
-  return ` (controller meta.msg: ${msg.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200)})`;
+  return ` (controller meta.msg: ${cleanControllerText(msg, redactor, 200)})`;
 }
 
-function validateRestUserResponse(version: string, payload: unknown): InternalUserRecord[] {
+function validateRestUserResponse(version: string, payload: unknown, redactor: Redactor): InternalUserRecord[] {
   const { bundle } = getSchemaBundle(version);
   const errors = validateAgainstSchema(bundle, bundle.schemas.restUserResponse!, payload);
   if (errors.length > 0) {
-    throw new ToolError('RESPONSE_INVALID', `Internal API response does not match pinned ${version} schema: ${errors[0]}${metaMsgDetail(payload)}`);
+    throw new ToolError('RESPONSE_INVALID', `Internal API response does not match pinned ${version} schema: ${errors[0]}${metaMsgDetail(payload, redactor)}`);
   }
   return (payload as { data: InternalUserRecord[] }).data;
 }
 
-function validateRestNetworkConfResponse(version: string, payload: unknown): InternalNetworkRecord[] {
+function validateRestNetworkConfResponse(version: string, payload: unknown, redactor: Redactor): InternalNetworkRecord[] {
   const { bundle } = getSchemaBundle(version);
   const errors = validateAgainstSchema(bundle, bundle.schemas.restNetworkConfResponse!, payload);
   if (errors.length > 0) {
-    throw new ToolError('RESPONSE_INVALID', `Internal network configuration response does not match pinned ${version} schema: ${errors[0]}${metaMsgDetail(payload)}`);
+    throw new ToolError('RESPONSE_INVALID', `Internal network configuration response does not match pinned ${version} schema: ${errors[0]}${metaMsgDetail(payload, redactor)}`);
   }
   return (payload as { data: InternalNetworkRecord[] }).data;
 }
@@ -313,6 +320,7 @@ function requireInternalWritePolicy(selected: Selection, grants: string[]): void
 interface InternalContext {
   selected: Selection;
   secret: string;
+  redactor: Redactor;
   peer: PeerIdentity;
   api: Awaited<ReturnType<typeof application>>['api'];
   version: string;
@@ -343,7 +351,7 @@ async function internalContext(profiles: Profiles, explicit: string | undefined,
     version: api.applicationVersion,
     schemaHash,
   });
-  return { selected, secret, peer, api, version: api.applicationVersion, bundle, schemaHash, identity };
+  return { selected, secret, redactor, peer, api, version: api.applicationVersion, bundle, schemaHash, identity };
 }
 
 interface ResolvedSite {
@@ -367,18 +375,18 @@ async function resolveInternalSite(ctx: InternalContext, explicitSite?: string):
 
 async function fetchUsers(ctx: InternalContext, siteReference: string): Promise<InternalUserRecord[]> {
   const payload = await readInternalJson(ctx.selected.profile, ctx.secret, siteReference, '/rest/user', undefined, ctx.peer);
-  return validateRestUserResponse(ctx.version, payload);
+  return validateRestUserResponse(ctx.version, payload, ctx.redactor);
 }
 
 async function fetchNetworks(ctx: InternalContext, siteReference: string): Promise<InternalNetworkRecord[]> {
   const payload = await readInternalJson(ctx.selected.profile, ctx.secret, siteReference, '/rest/networkconf', undefined, ctx.peer);
-  return validateRestNetworkConfResponse(ctx.version, payload);
+  return validateRestNetworkConfResponse(ctx.version, payload, ctx.redactor);
 }
 
 async function fetchUserById(ctx: InternalContext, siteReference: string, userId: string): Promise<InternalUserRecord | undefined> {
   try {
     const payload = await readInternalJson(ctx.selected.profile, ctx.secret, siteReference, `/rest/user/${encodeURIComponent(userId)}`, undefined, ctx.peer);
-    const records = validateRestUserResponse(ctx.version, payload);
+    const records = validateRestUserResponse(ctx.version, payload, ctx.redactor);
     const exact = records.find(row => row._id.toLowerCase() === userId.toLowerCase());
     if (records.length > 0 && !exact) {
       throw new ToolError('RESPONSE_INVALID', '/data/0/_id: response does not match the requested user.');
@@ -560,6 +568,7 @@ function buildClearRequest(
   operation: InternalOperation,
   site: ResolvedSite,
   target: string,
+  mac: string,
 ) {
   const grants = [operation.operationName];
   const method = 'PUT' as const;
@@ -570,6 +579,7 @@ function buildClearRequest(
   };
   validateWireBody(ctx.bundle, 'clearClientReservationWire', wireBody);
   const projection: Record<string, unknown> = {
+    mac,
     use_fixedip: false,
   };
   const fullPath = `/proxy/network/api/s/${encodeURIComponent(site.internalReference)}${subpath}`;
@@ -606,7 +616,7 @@ async function buildInternalCandidate(
     if (!network) {
       throw new ToolError('NOT_FOUND', `Unknown network: network_id ${input.network_id} was not found on this site.`);
     }
-    validateIpInNetwork(input.fixed_ip, network);
+    validateIpInNetwork(input.fixed_ip, network, ctx.redactor);
     const conflict = users.find(user =>
       user._id.toLowerCase() !== existing._id.toLowerCase()
       && user.use_fixedip === true
@@ -651,7 +661,7 @@ async function buildInternalCandidate(
       site,
       target,
       existing,
-      ...buildClearRequest(ctx, operation, site, target),
+      ...buildClearRequest(ctx, operation, site, target, existing.mac.toLowerCase()),
     };
   }
 
@@ -684,11 +694,13 @@ async function matchesPreviousRequest(
     const mac = values.mac ? normalizeMac(values.mac, '--mac') : undefined;
     if (userId && userId !== previous.target) return false;
     if (mac) {
-      const current = await fetchUserById(ctx, site.internalReference, previous.target);
-      if (current && current.mac.toLowerCase() !== mac) return false;
+      const req = buildClearRequest(ctx, operation, site, previous.target, mac);
+      return previous.binding === req.binding && previous.bodyHash === digest(req.projection);
     }
-    const req = buildClearRequest(ctx, operation, site, previous.target);
-    return previous.binding === req.binding && previous.bodyHash === digest(req.projection);
+    const current = await fetchUserById(ctx, site.internalReference, previous.target);
+    const req = buildClearRequest(ctx, operation, site, previous.target, current ? current.mac.toLowerCase() : '');
+    if (previous.binding !== req.binding) return false;
+    return current ? previous.bodyHash === digest(req.projection) : true;
   }
 
   return false;
@@ -846,7 +858,7 @@ export async function writeInternalOperation(
       },
     );
 
-    const rows = validateRestUserResponse(ctx.version, response);
+    const rows = validateRestUserResponse(ctx.version, response, ctx.redactor);
     const returned = rows[0];
     if (!returned) {
       throw new ToolError('RESPONSE_INVALID', 'Internal mutation acknowledgement returned no user record.');

@@ -1045,3 +1045,55 @@ test('regression #91-8: refuses unsafe site internalReference values that could 
     );
   }
 });
+
+test('regression #91-r2-1: redacts API key across truncation boundary, JWT, and PEM in HTTP 200 meta.msg before truncating', async t => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signatureToken123';
+  const pem = '-----BEGIN PRIVATE KEY-----MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBK-----END PRIVATE KEY-----';
+
+  for (const [label, msg, forbidden] of [
+    ['185-char prefix + API key across 200-char boundary', `${'x'.repeat(185)}${syntheticApiKey}`, syntheticApiKey.slice(0, 15)],
+    ['JWT in meta.msg', `api.err.Invalid ${jwt}`, jwt],
+    ['PEM in meta.msg', `api.err.Invalid ${pem}`, 'MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBK'],
+  ] as const) {
+    const fx = await createController(t, {
+      rawUsersPayload: { meta: { rc: 'error', msg }, data: [] },
+    });
+    fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true } } });
+    const res = await fx.runCli(['client', 'reservation', 'list'], 1);
+    assert.equal((res.error as Row).code, 'RESPONSE_INVALID', label);
+    const message = String((res.error as Row).message);
+    assert.equal(message.includes(forbidden), false, `${label}: leaked secret fragment in "${message}"`);
+    assert.match(message, /\[REDACTED\]/, label);
+  }
+});
+
+test('regression #91-r2-2: replayed clear with wrong --mac fails with WRITE_BINDING_MISMATCH even after client returns 404', async t => {
+  const fx = await createController(t);
+  fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true } } });
+
+  const preview = await fx.runCli(['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:01'], 0);
+  const confirm = String((preview.preview as Row).confirmation);
+  const cleared = await fx.runCli(
+    ['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:01', '--execute', '--confirm', confirm, '--request-id', 'req-clear-404-replay'],
+    0,
+  );
+  assert.equal((cleared.write as Row).outcome, 'verified');
+  assert.equal(fx.getMutationCount(), 1);
+
+  // Remove the client so GET /rest/user/{id} returns 404.
+  fx.users.splice(0, 1);
+
+  const wrongMacReplay = await fx.runCli(
+    ['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:99', '--execute', '--confirm', confirm, '--request-id', 'req-clear-404-replay'],
+    1,
+  );
+  assert.equal((wrongMacReplay.error as Row).code, 'WRITE_BINDING_MISMATCH');
+  assert.equal(fx.getMutationCount(), 1, 'Wrong-MAC replay must not send a PUT');
+
+  const rightMacReplay = await fx.runCli(
+    ['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:01', '--execute', '--confirm', confirm, '--request-id', 'req-clear-404-replay'],
+    0,
+  );
+  assert.equal((rightMacReplay.reconciliation as Row).readOnly, true);
+  assert.equal(fx.getMutationCount(), 1);
+});

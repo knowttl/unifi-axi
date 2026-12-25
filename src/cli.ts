@@ -243,7 +243,7 @@ export async function main(args: string[]): Promise<number> {
         : error instanceof UpstreamError
           ? [`unifi-axi ${command} --help`]
           : undefined;
-      console.log(redactor.text(encode({
+      console.log(redactor.text(encode(redactor.payload({
         apiSurface: 'internal',
         unofficial: true,
         error: {
@@ -252,7 +252,7 @@ export async function main(args: string[]): Promise<number> {
         },
         ...(error instanceof UpstreamError ? { upstream: error.upstream } : {}),
         ...(help ? { help } : {}),
-      })));
+      }) as Parameters<typeof encode>[0])));
       return 1;
     }
   }
@@ -287,7 +287,7 @@ export async function main(args: string[]): Promise<number> {
       return 0;
     } catch (error) {
       const known = error instanceof ToolError;
-      console.log(redactor.text(encode({
+      console.log(redactor.text(encode(redactor.payload({
         apiSurface: 'internal',
         unofficial: true,
         error: {
@@ -298,7 +298,7 @@ export async function main(args: string[]): Promise<number> {
         help: known && error.code === 'INTERNAL_API_DISABLED'
           ? [internalOptInHelp, `unifi-axi ${command} --help`]
           : [`unifi-axi ${command} --help`],
-      })));
+      }) as Parameters<typeof encode>[0])));
       return 1;
     }
   }

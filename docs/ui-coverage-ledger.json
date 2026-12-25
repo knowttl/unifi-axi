@@ -1,6 +1,13 @@
 {
   "schemaVersion": 1,
   "targetNetworkVersion": "11.1.61",
+  "scopeDecision": {
+    "date": "2026-12-25",
+    "summary": "Revisited official-API-only scope: allow UniFi's unofficial internal controller API strictly for DHCP fixed IP reservations on clients, opt-in (off by default), using only the existing API key. No other internal API coverage is permitted.",
+    "supportedInternalVersions": ["11.1.61"],
+    "allowedInternalAreas": ["clients-dhcp"],
+    "allowedInternalOperations": ["INT-001", "INT-002", "INT-003", "INT-004"]
+  },
   "areas": [
     "clients-dhcp",
     "networks",

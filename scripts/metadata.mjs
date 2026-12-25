@@ -10,7 +10,7 @@ await writeFile(new URL('../dist/axi-credential.schema.json', import.meta.url), 
 await writeFile(new URL('../dist/capabilities.json', import.meta.url), `${JSON.stringify({
   stage: 'B4.11', operations: catalogue,
   internalOperations: internalCatalogue.map(({ id, command, operationName, method, path, effect, status, versions }) =>
-    ({ id, command, operationName, apiSurface: 'internal', method, path, effect, status, versions })),
+    ({ id, command, operationName, apiSurface: 'internal', unofficial: true, method, path, effect, status, versions })),
   localCommands,
   unsupported: ['WAN changes', 'VPN changes', 'RADIUS changes', 'UniFi OS backup/restore', 'Firmware upgrades', 'Administrator accounts', 'SSH', 'Undocumented endpoints other than the opt-in internal client reservation commands'],
 }, null, 2)}\n`);

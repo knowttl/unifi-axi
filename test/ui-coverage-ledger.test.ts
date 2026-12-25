@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import commands from '../src/commands.json' with { type: 'json' };
 import { catalogue } from '../dist/catalogue.js';
-import { internalCatalogue } from '../dist/internal-catalogue.js';
+import { internalCatalogue, internalVersions } from '../dist/internal-catalogue.js';
 
 interface LedgerEntry {
   id: string;
@@ -18,9 +18,18 @@ interface LedgerEntry {
   notes?: string;
 }
 
+interface ScopeDecision {
+  date: string;
+  summary: string;
+  supportedInternalVersions: string[];
+  allowedInternalAreas: string[];
+  allowedInternalOperations: string[];
+}
+
 interface CoverageLedger {
   schemaVersion: number;
   targetNetworkVersion: string;
+  scopeDecision: ScopeDecision;
   areas: string[];
   entries: LedgerEntry[];
 }
@@ -49,6 +58,9 @@ const ledger = JSON.parse(
 test('UI coverage ledger schema and required Network 11.1 areas are complete', () => {
   assert.equal(ledger.schemaVersion, 1);
   assert.equal(ledger.targetNetworkVersion, '11.1.61');
+  assert.equal(ledger.scopeDecision.date, '2026-12-25');
+  assert.ok(ledger.scopeDecision.summary.length > 0, 'Scope decision summary must be recorded');
+  assert.deepEqual(ledger.scopeDecision.supportedInternalVersions, [...internalVersions], 'Pinned internal versions in ledger must match internalCatalogue');
   assert.deepEqual([...ledger.areas].sort(), [...REQUIRED_AREAS].sort(), 'Ledger must enumerate all 14 UniFi Network 11.1 UI setting areas');
 
   const ids = new Set<string>();
@@ -112,5 +124,7 @@ test('UI coverage ledger has zero drift against opt-in internal API commands', (
     assert.equal(entry.operationId, op.id, `Internal operation ID mismatch for ${entry.command}`);
     assert.equal(entry.status, op.status, `Status drift for internal command ${entry.command}`);
     assert.ok(entry.internalEndpoint?.startsWith('/proxy/network/api/s/{site}/'), `Internal entry ${entry.id} must record its internal endpoint`);
+    assert.ok(ledger.scopeDecision.allowedInternalAreas.includes(entry.area), `Internal entry ${entry.id} exceeds allowed scope decision area: ${entry.area}`);
+    assert.ok(ledger.scopeDecision.allowedInternalOperations.includes(entry.operationId!), `Internal entry ${entry.id} exceeds allowed scope decision operations: ${entry.operationId}`);
   }
 });

@@ -12,7 +12,7 @@ import { exportResponse, secretReads } from './secret-output.js';
 import { UpstreamError } from './transport.js';
 import { contractValidator } from './validation.js';
 import { findInternalOperation, internalCatalogue, internalExamplesFor, internalReadOperations, internalWriteOperations, type InternalOperation } from './internal-catalogue.js';
-import { readInternalOperation, writeInternalOperation } from './internal-api.js';
+import { internalOptInHelp, readInternalOperation, writeInternalOperation } from './internal-api.js';
 
 const auxiliary = [
   { command: 'commands', summary: 'List all documented vendor commands', status: 'implemented', effect: 'read' },
@@ -145,17 +145,18 @@ export async function main(args: string[]): Promise<number> {
         summary: internalOp.summary,
         status: internalOp.status,
         apiSurface: internalOp.apiSurface,
+        unofficial: true,
         effect: internalOp.effect,
         method: internalOp.method,
         path: internalOp.path,
         versions: [...internalOp.versions],
-        optIn: 'The internal API is an unofficial surface, so it stays off until the profile sets internalApi.enabled: true. Writes then follow the profile write setting.',
+        optIn: `The internal API is an unofficial controller surface and stays off by default. ${internalOptInHelp} Writes then follow the profile write setting.`,
         permission: 'The controller decides what the API key may do. The profile can restrict writes further.',
         output: internalOp.effect === 'write'
           ? 'Preview by default. Execution requires the internal API opt-in, a matching confirmation and a stable request ID. UNIFI_AXI_READ_ONLY, a profile write restriction, or hosted execution without internalApi.allowWrites: true and an internalApi.operations list refuses it.'
-          : 'Validated internal API read data with explicit apiSurface: internal metadata.',
+          : 'Validated internal API read data with explicit apiSurface: internal and unofficial: true metadata.',
         ...(internalOp.requiresBodyFile ? {
-          bodyFile: 'JSON request bodies must be owner-only files (chmod 600 on POSIX; protected ACL on Windows).',
+          bodyFile: 'JSON request bodies must be owner-only files (chmod 600 on POSIX; protected ACL on Windows). Only mac, fixed_ip and network_id are accepted; writes change only reservation fields.',
         } : {}),
         flags: flags.map(({ name, type, required, default: fallback }) => ({
           name: `--${name}`, type, required, default: fallback ?? null,
@@ -200,7 +201,7 @@ export async function main(args: string[]): Promise<number> {
         id, command, effect, status, versions: contracts.map(contract => contract.version), apiSurface: 'official',
       })),
       ...internalCatalogue.map(({ id, command, effect, status, versions }) => ({
-        id, command, effect, status, versions: [...versions], apiSurface: 'internal',
+        id, command, effect, status, versions: [...versions], apiSurface: 'internal', unofficial: true,
       })),
     ],
     help: ['unifi-axi info --help', 'unifi-axi site list --help', 'Internal commands need internalApi.enabled: true in the selected profile'] });
@@ -237,13 +238,20 @@ export async function main(args: string[]): Promise<number> {
       return 'error' in result ? 1 : 0;
     } catch (error) {
       const known = error instanceof ToolError;
+      const help = known && error.code === 'INTERNAL_API_DISABLED'
+        ? [internalOptInHelp, `unifi-axi ${command} --help`]
+        : error instanceof UpstreamError
+          ? [`unifi-axi ${command} --help`]
+          : undefined;
       console.log(redactor.text(encode({
         apiSurface: 'internal',
+        unofficial: true,
         error: {
           code: known ? error.code : 'WRITE_FAILED',
           message: known ? error.message : 'Unable to persist or inspect private write ownership. No automatic retry is permitted.',
         },
-        ...(error instanceof UpstreamError ? { upstream: error.upstream, help: [`unifi-axi ${command} --help`] } : {}),
+        ...(error instanceof UpstreamError ? { upstream: error.upstream } : {}),
+        ...(help ? { help } : {}),
       })));
       return 1;
     }
@@ -252,6 +260,9 @@ export async function main(args: string[]): Promise<number> {
     const redactor = new Redactor();
     try {
       const profiles = new Profiles(configPath(values.config));
+      const { profile } = await profiles.select(values.profile);
+      if (secretsShown(profile)) redactor.showVendorSecrets();
+      if (earlierSecrets(profile)) redactor.keepEarlierNotice();
       const result = await readInternalOperation(profiles, values.profile, redactor, internalOp, values, seen.has('all'));
       const truncated: { path: string; originalSize: number }[] = [];
       const bound = (item: unknown, path: string): unknown => {
@@ -264,6 +275,7 @@ export async function main(args: string[]): Promise<number> {
         return item;
       };
       const payload = bound(redactor.payload(result), '') as Record<string, unknown>;
+      if (redactor.vendorSecretsHidden) payload.secrets = { hidden: true, help: secretHint };
       if (truncated.length) {
         const quote = (value: string) => /^[\w./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
         payload.textTruncation = {
@@ -277,12 +289,15 @@ export async function main(args: string[]): Promise<number> {
       const known = error instanceof ToolError;
       console.log(redactor.text(encode({
         apiSurface: 'internal',
+        unofficial: true,
         error: {
           code: known ? error.code : 'CONFIG_INVALID',
           message: known ? error.message : 'Unable to execute internal API read.',
         },
         ...(error instanceof UpstreamError ? { upstream: error.upstream } : {}),
-        help: [`unifi-axi ${command} --help`],
+        help: known && error.code === 'INTERNAL_API_DISABLED'
+          ? [internalOptInHelp, `unifi-axi ${command} --help`]
+          : [`unifi-axi ${command} --help`],
       })));
       return 1;
     }

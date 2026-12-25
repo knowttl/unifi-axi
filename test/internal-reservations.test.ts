@@ -17,7 +17,8 @@ const siteUuid = '9361553d-e20d-45b8-a516-6948ab010011';
 const siteRef = 'default';
 const existingUserId = '507f1f77bcf86cd799439011';
 const secondUserId = '507f1f77bcf86cd799439022';
-const createdUserId = '507f1f77bcf86cd799439033';
+const lanNetworkId = '65a1b2c3d4e5f60718293a4b';
+const iotNetworkId = '65a1b2c3d4e5f60718293a4c';
 const envKeyName = 'UNIFI_AXI_TEST_INTERNAL_KEY';
 const syntheticApiKey = 'synthetic-internal-api-key-999';
 
@@ -58,7 +59,8 @@ interface RecordedRequest {
 interface FixtureOptions {
   version?: string;
   initialUsers?: Row[];
-  badResponse?: boolean;
+  initialNetworks?: Row[];
+  rawUsersPayload?: unknown;
   failMutationStatus?: number;
   readBackOverrideIp?: string;
 }
@@ -71,16 +73,46 @@ async function createController(t: test.TestContext, options: FixtureOptions = {
       mac: 'aa:bb:cc:dd:ee:01',
       site_id: '507f1f77bcf86cd799439000',
       name: 'NAS',
+      hostname: 'nas-box',
+      note: 'Primary storage',
       use_fixedip: true,
       fixed_ip: '192.168.10.50',
-      network_id: '65a1b2c3d4e5f60718293a4b',
+      network_id: lanNetworkId,
     },
     {
       _id: secondUserId,
       mac: 'aa:bb:cc:dd:ee:02',
       site_id: '507f1f77bcf86cd799439000',
       name: 'Laptop',
+      hostname: 'work-laptop',
+      note: 'Keep this note intact',
+      noted: true,
+      blocked: false,
+      usergroup_id: '507f1f77bcf86cd7994390aa',
+      oui: 'SyntheticCorp',
+      first_seen: 1700000000,
+      last_seen: 1700003600,
+      local_dns_record_enabled: true,
+      local_dns_record: 'laptop.lan.example',
+      is_guest: false,
       use_fixedip: false,
+    },
+  ]).map(row => structuredClone(row));
+
+  const networks: Row[] = (options.initialNetworks ?? [
+    {
+      _id: lanNetworkId,
+      name: 'LAN',
+      purpose: 'corporate',
+      ip_subnet: '192.168.10.1/24',
+      dhcpd_enabled: true,
+    },
+    {
+      _id: iotNetworkId,
+      name: 'IoT',
+      purpose: 'corporate',
+      ip_subnet: '10.20.0.1/24',
+      dhcpd_enabled: true,
     },
   ]).map(row => structuredClone(row));
 
@@ -109,17 +141,24 @@ async function createController(t: test.TestContext, options: FixtureOptions = {
         return;
       }
 
-      const internalBase = `/proxy/network/api/s/${siteRef}/rest/user`;
-      if (url.pathname === internalBase && request.method === 'GET') {
-        if (options.badResponse) {
-          response.end(JSON.stringify({ meta: { rc: 'error' }, data: [] }));
+      const internalUserBase = `/proxy/network/api/s/${siteRef}/rest/user`;
+      const internalNetworkBase = `/proxy/network/api/s/${siteRef}/rest/networkconf`;
+
+      if (url.pathname === internalNetworkBase && request.method === 'GET') {
+        response.end(JSON.stringify({ meta: { rc: 'ok' }, data: networks }));
+        return;
+      }
+
+      if (url.pathname === internalUserBase && request.method === 'GET') {
+        if (options.rawUsersPayload !== undefined) {
+          response.end(JSON.stringify(options.rawUsersPayload));
           return;
         }
         response.end(JSON.stringify({ meta: { rc: 'ok' }, data: users }));
         return;
       }
-      if (url.pathname.startsWith(`${internalBase}/`) && request.method === 'GET') {
-        const id = url.pathname.slice(`${internalBase}/`.length).toLowerCase();
+      if (url.pathname.startsWith(`${internalUserBase}/`) && request.method === 'GET') {
+        const id = url.pathname.slice(`${internalUserBase}/`.length).toLowerCase();
         const found = users.find(row => String(row._id).toLowerCase() === id);
         if (!found) {
           response.statusCode = 404;
@@ -132,27 +171,14 @@ async function createController(t: test.TestContext, options: FixtureOptions = {
         response.end(JSON.stringify({ meta: { rc: 'ok' }, data: [readRow] }));
         return;
       }
-      if (url.pathname === internalBase && request.method === 'POST') {
+      if (url.pathname.startsWith(`${internalUserBase}/`) && request.method === 'PUT') {
         mutationCount++;
         if (options.failMutationStatus) {
           response.statusCode = options.failMutationStatus;
           response.end(JSON.stringify({ message: `Injected failure ${syntheticApiKey}` }));
           return;
         }
-        const payload = JSON.parse(bodyText) as Row;
-        const created: Row = { _id: createdUserId, site_id: '507f1f77bcf86cd799439000', ...payload };
-        users.push(created);
-        response.end(JSON.stringify({ meta: { rc: 'ok' }, data: [created] }));
-        return;
-      }
-      if (url.pathname.startsWith(`${internalBase}/`) && request.method === 'PUT') {
-        mutationCount++;
-        if (options.failMutationStatus) {
-          response.statusCode = options.failMutationStatus;
-          response.end(JSON.stringify({ message: `Injected failure ${syntheticApiKey}` }));
-          return;
-        }
-        const id = url.pathname.slice(`${internalBase}/`.length).toLowerCase();
+        const id = url.pathname.slice(`${internalUserBase}/`.length).toLowerCase();
         const idx = users.findIndex(row => String(row._id).toLowerCase() === id);
         if (idx < 0) {
           response.statusCode = 404;
@@ -240,7 +266,7 @@ async function createController(t: test.TestContext, options: FixtureOptions = {
   };
 }
 
-test('official-only mode refuses internal commands before any network call and discovery labels them', async t => {
+test('official-only mode refuses internal commands with opt-in guidance before any network call and labels them unofficial', async t => {
   const fx = await createController(t);
   fx.writeConfig({
     lab: {
@@ -249,29 +275,37 @@ test('official-only mode refuses internal commands before any network call and d
     },
   });
 
-  // Discovery labels every official and internal operation with its effect.
+  // Discovery labels every official and internal operation with its effect and unofficial flag.
   const discovery = await fx.runCli(['commands'], 0);
   assert.equal(discovery.count, 83);
   const rows = discovery.commands as Row[];
   assert.equal(rows.filter(entry => entry.apiSurface === 'official').length, 79);
-  assert.deepEqual(rows.filter(entry => entry.apiSurface === 'internal').map(({ id, command, effect, versions }) => [id, command, effect, versions]), [
-    ['INT-001', 'client reservation list', 'read', ['11.1.61']],
-    ['INT-002', 'client reservation show', 'read', ['11.1.61']],
-    ['INT-003', 'client reservation set', 'write', ['11.1.61']],
-    ['INT-004', 'client reservation clear', 'write', ['11.1.61']],
+  assert.deepEqual(rows.filter(entry => entry.apiSurface === 'internal').map(({ id, command, effect, versions, unofficial }) => [id, command, effect, versions, unofficial]), [
+    ['INT-001', 'client reservation list', 'read', ['11.1.61'], true],
+    ['INT-002', 'client reservation show', 'read', ['11.1.61'], true],
+    ['INT-003', 'client reservation set', 'write', ['11.1.61'], true],
+    ['INT-004', 'client reservation clear', 'write', ['11.1.61'], true],
   ]);
+
+  // Help clearly labels internal commands as unofficial and explains how to opt in.
+  for (const subcommand of ['list', 'show', 'set', 'clear']) {
+    const help = await fx.runCli(['client', 'reservation', subcommand, '--help'], 0);
+    assert.equal(help.apiSurface, 'internal');
+    assert.equal(help.unofficial, true);
+    assert.match(String(help.optIn), /internalApi\.enabled|internalApi": \{ "enabled": true \}/);
+  }
 
   // Official info works normally.
   const info = await fx.runCli(['info'], 0);
   assert.equal((info.information as Row).applicationVersion, '11.1.61');
   assert.equal(fx.requests.length, 1);
 
-  // Internal commands refuse with INTERNAL_API_DISABLED and send zero HTTP requests.
+  // Internal commands refuse with INTERNAL_API_DISABLED, explain how to turn on, and send zero HTTP requests.
   const beforeCount = fx.requests.length;
   const bodyFile = fx.writeBodyFile('set.json', {
     mac: 'aa:bb:cc:dd:ee:02',
     fixed_ip: '192.168.10.60',
-    network_id: '65a1b2c3d4e5f60718293a4b',
+    network_id: lanNetworkId,
   });
   for (const args of [
     ['client', 'reservation', 'list'],
@@ -281,7 +315,10 @@ test('official-only mode refuses internal commands before any network call and d
   ]) {
     const refused = await fx.runCli(args, 1);
     assert.equal(refused.apiSurface, 'internal');
+    assert.equal(refused.unofficial, true);
     assert.equal((refused.error as Row).code, 'INTERNAL_API_DISABLED');
+    assert.match(String((refused.error as Row).message), /internalApi.*enabled.*true/);
+    assert.ok(Array.isArray(refused.help) && (refused.help as string[]).some(line => line.includes('internalApi')));
   }
   assert.equal(fx.requests.length, beforeCount, 'Disabled internal API must send zero network requests');
 });
@@ -298,7 +335,7 @@ test('internal adapter fails closed with UNVERIFIED_API_VERSION on unpinned cont
     const bodyFile = fx.writeBodyFile('set.json', {
       mac: 'aa:bb:cc:dd:ee:02',
       fixed_ip: '192.168.10.60',
-      network_id: '65a1b2c3d4e5f60718293a4b',
+      network_id: lanNetworkId,
     });
 
     for (const args of [
@@ -309,6 +346,7 @@ test('internal adapter fails closed with UNVERIFIED_API_VERSION on unpinned cont
     ]) {
       const refused = await fx.runCli(args, 1);
       assert.equal(refused.apiSurface, 'internal');
+      assert.equal(refused.unofficial, true);
       assert.equal((refused.error as Row).code, 'UNVERIFIED_API_VERSION', `${args.join(' ')} on ${version}`);
     }
     assert.equal(
@@ -319,7 +357,7 @@ test('internal adapter fails closed with UNVERIFIED_API_VERSION on unpinned cont
   }
 });
 
-test('internal reservation reads (list and show) validate pinned schemas and filter correctly', async t => {
+test('internal reservation reads label output unofficial, filter correctly, and never report unexpected shapes as empty', async t => {
   const fx = await createController(t);
   fx.writeConfig({
     lab: {
@@ -330,6 +368,7 @@ test('internal reservation reads (list and show) validate pinned schemas and fil
 
   const listed = await fx.runCli(['client', 'reservation', 'list'], 0);
   assert.equal(listed.apiSurface, 'internal');
+  assert.equal(listed.unofficial, true);
   assert.equal(listed.siteReference, siteRef);
   assert.equal(listed.count, 1);
   assert.equal(((listed.reservations as Row[])[0]!).mac, 'aa:bb:cc:dd:ee:01');
@@ -340,6 +379,7 @@ test('internal reservation reads (list and show) validate pinned schemas and fil
 
   const shownByMac = await fx.runCli(['client', 'reservation', 'show', '--mac', 'AA:BB:CC:DD:EE:01'], 0);
   assert.equal(shownByMac.apiSurface, 'internal');
+  assert.equal(shownByMac.unofficial, true);
   assert.equal((shownByMac.reservation as Row).id, existingUserId);
 
   const shownById = await fx.runCli(['client', 'reservation', 'show', '--user-id', existingUserId], 0);
@@ -348,11 +388,171 @@ test('internal reservation reads (list and show) validate pinned schemas and fil
   const missing = await fx.runCli(['client', 'reservation', 'show', '--mac', 'ff:ff:ff:ff:ff:ff'], 1);
   assert.equal((missing.error as Row).code, 'NOT_FOUND');
 
-  // Invalid controller schema fails closed.
-  const badFx = await createController(t, { badResponse: true });
-  badFx.writeConfig({ lab: { ...badFx.baseProfile, internalApi: { enabled: true } } });
-  const invalid = await badFx.runCli(['client', 'reservation', 'list'], 1);
-  assert.equal((invalid.error as Row).code, 'RESPONSE_INVALID');
+  // Unexpected response shapes must fail closed with RESPONSE_INVALID, never count: 0.
+  for (const [label, rawUsersPayload] of [
+    ['rc error', { meta: { rc: 'error' }, data: [] }],
+    ['empty object', {}],
+    ['bare array', []],
+    ['missing data', { meta: { rc: 'ok' } }],
+    ['null data', { meta: { rc: 'ok' }, data: null }],
+    ['malformed row', { meta: { rc: 'ok' }, data: [{ unexpected: true }] }],
+  ] as const) {
+    const badFx = await createController(t, { rawUsersPayload });
+    badFx.writeConfig({ lab: { ...badFx.baseProfile, internalApi: { enabled: true } } });
+    const invalid = await badFx.runCli(['client', 'reservation', 'list'], 1);
+    assert.equal((invalid.error as Row).code, 'RESPONSE_INVALID', label);
+    assert.equal(invalid.reservations, undefined, `${label} must not report reservations`);
+  }
+});
+
+test('set, change, and clear modify only reservation fields and leave every other stored client field untouched', async t => {
+  const fx = await createController(t);
+  fx.writeConfig({
+    lab: {
+      ...fx.baseProfile,
+      internalApi: { enabled: true },
+    },
+  });
+
+  const stripReservationFields = (row: Row) => {
+    const copy = structuredClone(row);
+    delete copy.use_fixedip;
+    delete copy.fixed_ip;
+    delete copy.network_id;
+    return copy;
+  };
+  const originalOtherFields = stripReservationFields(fx.users[1]!);
+
+  // 1. Set reservation on Laptop (aa:bb:cc:dd:ee:02).
+  const setFile = fx.writeBodyFile('set.json', {
+    mac: 'aa:bb:cc:dd:ee:02',
+    fixed_ip: '192.168.10.60',
+    network_id: lanNetworkId,
+  });
+  const setPreview = await fx.runCli(['client', 'reservation', 'set', '--body-file', setFile], 0);
+  assert.equal(setPreview.apiSurface, 'internal');
+  assert.equal(setPreview.unofficial, true);
+  assert.deepEqual((setPreview.preview as Row).body, {
+    use_fixedip: true,
+    fixed_ip: '192.168.10.60',
+    network_id: lanNetworkId,
+  });
+  const setExec = await fx.runCli(
+    ['client', 'reservation', 'set', '--body-file', setFile, '--execute', '--confirm', String((setPreview.preview as Row).confirmation), '--request-id', 'req-preserve-set'],
+    0,
+  );
+  assert.equal((setExec.write as Row).outcome, 'verified');
+  assert.equal(fx.users[1]!.use_fixedip, true);
+  assert.equal(fx.users[1]!.fixed_ip, '192.168.10.60');
+  assert.equal(fx.users[1]!.network_id, lanNetworkId);
+  assert.deepEqual(stripReservationFields(fx.users[1]!), originalOtherFields, 'Set must leave every non-reservation field untouched');
+  const setPut = fx.requests.filter(req => req.method === 'PUT').at(-1)!;
+  assert.deepEqual(Object.keys(JSON.parse(setPut.body) as Row).sort(), ['fixed_ip', 'network_id', 'use_fixedip']);
+
+  // 2. Change reservation to a new IP on the IoT network.
+  const changeFile = fx.writeBodyFile('change.json', {
+    mac: 'aa:bb:cc:dd:ee:02',
+    fixed_ip: '10.20.0.60',
+    network_id: iotNetworkId,
+  });
+  const changePreview = await fx.runCli(['client', 'reservation', 'set', '--body-file', changeFile], 0);
+  const changeExec = await fx.runCli(
+    ['client', 'reservation', 'set', '--body-file', changeFile, '--execute', '--confirm', String((changePreview.preview as Row).confirmation), '--request-id', 'req-preserve-change'],
+    0,
+  );
+  assert.equal((changeExec.write as Row).outcome, 'verified');
+  assert.equal(fx.users[1]!.fixed_ip, '10.20.0.60');
+  assert.equal(fx.users[1]!.network_id, iotNetworkId);
+  assert.deepEqual(stripReservationFields(fx.users[1]!), originalOtherFields, 'Change must leave every non-reservation field untouched');
+
+  // 3. Remove (clear) the reservation.
+  const clearPreview = await fx.runCli(['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:02'], 0);
+  const clearExec = await fx.runCli(
+    ['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:02', '--execute', '--confirm', String((clearPreview.preview as Row).confirmation), '--request-id', 'req-preserve-clear'],
+    0,
+  );
+  assert.equal((clearExec.write as Row).outcome, 'verified');
+  assert.equal(fx.users[1]!.use_fixedip, false);
+  assert.equal(fx.users[1]!.fixed_ip, '');
+  assert.equal(fx.users[1]!.network_id, '');
+  assert.deepEqual(stripReservationFields(fx.users[1]!), originalOtherFields, 'Clear must leave every non-reservation field untouched');
+
+  // 4. Attempting to pass non-reservation fields in set body is refused before writing.
+  const extraFieldFile = fx.writeBodyFile('extra.json', {
+    mac: 'aa:bb:cc:dd:ee:02',
+    fixed_ip: '192.168.10.61',
+    network_id: lanNetworkId,
+    name: 'Should Not Be Allowed',
+  });
+  const extraRefused = await fx.runCli(['client', 'reservation', 'set', '--body-file', extraFieldFile], 1);
+  assert.equal((extraRefused.error as Row).code, 'INVALID_ARGUMENT');
+  assert.equal(fx.getMutationCount(), 3);
+});
+
+test('refuses invalid IP, out-of-network IP, conflicting reservation, and unknown client without writing', async t => {
+  const fx = await createController(t);
+  fx.writeConfig({
+    lab: {
+      ...fx.baseProfile,
+      internalApi: { enabled: true },
+    },
+  });
+
+  // 1. Invalid IPs.
+  for (const badIp of ['not-an-ip', '192.168.10.999', '2001:db8::1', '0.0.0.0', '127.0.0.1', '224.0.0.1']) {
+    const file = fx.writeBodyFile('bad-ip.json', {
+      mac: 'aa:bb:cc:dd:ee:02',
+      fixed_ip: badIp,
+      network_id: lanNetworkId,
+    });
+    const refused = await fx.runCli(['client', 'reservation', 'set', '--body-file', file], 1);
+    assert.equal((refused.error as Row).code, 'INVALID_ARGUMENT', badIp);
+  }
+
+  // 2. Address outside the client's network (and network/broadcast/gateway addresses, plus unknown network).
+  for (const [label, fixedIp, networkId, expectedCode] of [
+    ['outside subnet', '10.20.0.50', lanNetworkId, 'INVALID_ARGUMENT'],
+    ['network address', '192.168.10.0', lanNetworkId, 'INVALID_ARGUMENT'],
+    ['broadcast address', '192.168.10.255', lanNetworkId, 'INVALID_ARGUMENT'],
+    ['gateway address', '192.168.10.1', lanNetworkId, 'INVALID_ARGUMENT'],
+    ['unknown network', '192.168.10.60', 'aaaaaaaaaaaaaaaaaaaaaaaa', 'NOT_FOUND'],
+  ] as const) {
+    const file = fx.writeBodyFile('bad-net.json', {
+      mac: 'aa:bb:cc:dd:ee:02',
+      fixed_ip: fixedIp,
+      network_id: networkId,
+    });
+    const refused = await fx.runCli(['client', 'reservation', 'set', '--body-file', file], 1);
+    assert.equal((refused.error as Row).code, expectedCode, label);
+  }
+
+  // 3. Address already reserved for another client (192.168.10.50 is reserved for aa:bb:cc:dd:ee:01).
+  const conflictFile = fx.writeBodyFile('conflict.json', {
+    mac: 'aa:bb:cc:dd:ee:02',
+    fixed_ip: '192.168.10.50',
+    network_id: lanNetworkId,
+  });
+  const conflict = await fx.runCli(['client', 'reservation', 'set', '--body-file', conflictFile], 1);
+  assert.equal((conflict.error as Row).code, 'RESERVATION_CONFLICT');
+  assert.match(String((conflict.error as Row).message), /already reserved.*aa:bb:cc:dd:ee:01/);
+
+  // 4. Unknown client on set and clear.
+  const unknownSetFile = fx.writeBodyFile('unknown-client.json', {
+    mac: 'aa:bb:cc:dd:ee:99',
+    fixed_ip: '192.168.10.99',
+    network_id: lanNetworkId,
+  });
+  const unknownSet = await fx.runCli(['client', 'reservation', 'set', '--body-file', unknownSetFile], 1);
+  assert.equal((unknownSet.error as Row).code, 'NOT_FOUND');
+  assert.match(String((unknownSet.error as Row).message), /Unknown client/);
+
+  const unknownClearByMac = await fx.runCli(['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:99'], 1);
+  assert.equal((unknownClearByMac.error as Row).code, 'NOT_FOUND');
+
+  const unknownClearById = await fx.runCli(['client', 'reservation', 'clear', '--user-id', '507f1f77bcf86cd799439099'], 1);
+  assert.equal((unknownClearById.error as Row).code, 'NOT_FOUND');
+
+  assert.equal(fx.getMutationCount(), 0, 'Every refusal must send zero mutations');
 });
 
 test('internal reservation write enforces allowWrites, grants, UNIFI_AXI_READ_ONLY, preview, confirm, journal, and read-back', async t => {
@@ -360,15 +560,14 @@ test('internal reservation write enforces allowWrites, grants, UNIFI_AXI_READ_ON
   const bodyFile = fx.writeBodyFile('update.json', {
     mac: 'aa:bb:cc:dd:ee:02',
     fixed_ip: '192.168.10.60',
-    network_id: '65a1b2c3d4e5f60718293a4b',
-    name: 'Work Laptop',
-    note: 'Reserved via internal adapter',
+    network_id: lanNetworkId,
   });
 
   // 1. internalApi.allowWrites: false allows preview, denies execute.
   fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true, allowWrites: false } } });
   const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0);
   assert.equal(preview.apiSurface, 'internal');
+  assert.equal(preview.unofficial, true);
   const previewData = preview.preview as Row;
   assert.equal(previewData.outcome, 'preview');
   assert.equal(previewData.method, 'PUT');
@@ -415,6 +614,7 @@ test('internal reservation write enforces allowWrites, grants, UNIFI_AXI_READ_ON
     0,
   );
   assert.equal(executed.apiSurface, 'internal');
+  assert.equal(executed.unofficial, true);
   assert.equal((executed.write as Row).outcome, 'verified');
   assert.equal((executed.write as Row).target, secondUserId);
   assert.equal(fx.getMutationCount(), 1);
@@ -428,33 +628,29 @@ test('internal reservation write enforces allowWrites, grants, UNIFI_AXI_READ_ON
   assert.equal((replay.reconciliation as Row).readOnly, true);
   assert.equal(fx.getMutationCount(), 1);
 
-  // 6. write show and write reconcile work for internal write request IDs.
+  // 6. Replaying the same request-id with a modified body fails with WRITE_BINDING_MISMATCH.
+  fx.writeBodyFile('update.json', {
+    mac: 'aa:bb:cc:dd:ee:02',
+    fixed_ip: '192.168.10.61',
+    network_id: lanNetworkId,
+  });
+  const changed = await fx.runCli(
+    ['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', confirmation2, '--request-id', 'req-set-1'],
+    1,
+  );
+  assert.equal((changed.error as Row).code, 'WRITE_BINDING_MISMATCH');
+  assert.equal(fx.getMutationCount(), 1);
+
+  // 7. write show and write reconcile work for internal write request IDs.
   const shown = await fx.runCli(['write', 'show', '--request-id', 'req-set-1'], 0);
   assert.equal(shown.apiSurface, 'internal');
+  assert.equal(shown.unofficial, true);
   assert.equal((shown.write as Row).outcome, 'verified');
 
   const reconciled = await fx.runCli(['write', 'reconcile', '--request-id', 'req-set-1'], 0);
   assert.equal(reconciled.apiSurface, 'internal');
+  assert.equal(reconciled.unofficial, true);
   assert.equal((reconciled.reconciliation as Row).outcome, 'verified');
-
-  // 7. Create a brand new user reservation via POST and verify read-back.
-  const createFile = fx.writeBodyFile('create.json', {
-    mac: 'aa:bb:cc:dd:ee:99',
-    fixed_ip: '192.168.10.99',
-    network_id: '65a1b2c3d4e5f60718293a4b',
-    name: 'Printer',
-  });
-  const createPreview = await fx.runCli(['client', 'reservation', 'set', '--body-file', createFile], 0);
-  assert.equal((createPreview.preview as Row).method, 'POST');
-  assert.equal((createPreview.preview as Row).path, `/proxy/network/api/s/${siteRef}/rest/user`);
-  const createConfirm = String((createPreview.preview as Row).confirmation);
-  const created = await fx.runCli(
-    ['client', 'reservation', 'set', '--body-file', createFile, '--execute', '--confirm', createConfirm, '--request-id', 'req-create-1'],
-    0,
-  );
-  assert.equal((created.write as Row).outcome, 'verified');
-  assert.equal((created.write as Row).target, createdUserId);
-  assert.equal(fx.getMutationCount(), 2);
 
   // 8. Clear an existing reservation and verify read-back; clearing again is a no-op with zero mutations.
   const clearPreview = await fx.runCli(['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:02'], 0);
@@ -464,7 +660,7 @@ test('internal reservation write enforces allowWrites, grants, UNIFI_AXI_READ_ON
     0,
   );
   assert.equal((cleared.write as Row).outcome, 'verified');
-  assert.equal(fx.getMutationCount(), 3);
+  assert.equal(fx.getMutationCount(), 2);
 
   const noopPreview = await fx.runCli(['client', 'reservation', 'clear', '--mac', 'aa:bb:cc:dd:ee:02'], 0);
   const noopConfirm = String((noopPreview.preview as Row).confirmation);
@@ -473,7 +669,7 @@ test('internal reservation write enforces allowWrites, grants, UNIFI_AXI_READ_ON
     0,
   );
   assert.equal((noop.write as Row).outcome, 'no-op');
-  assert.equal(fx.getMutationCount(), 3, 'No-op clear must not send a mutation');
+  assert.equal(fx.getMutationCount(), 2, 'No-op clear must not send a mutation');
 });
 
 test('internal writes run without a write setting and follow an official writes restriction', async t => {
@@ -488,7 +684,7 @@ test('internal writes run without a write setting and follow an official writes 
   ] as const) {
     const fx = await createController(t);
     fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true }, ...settings } });
-    const bodyFile = fx.writeBodyFile('set.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: '65a1b2c3d4e5f60718293a4b' });
+    const bodyFile = fx.writeBodyFile('set.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: lanNetworkId });
     const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0);
     const confirm = String((preview.preview as Row).confirmation);
     const result = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', confirm,
@@ -503,7 +699,7 @@ test('hosted internal writes without a setting stay refused before any mutation'
   for (const internalApi of [{ enabled: true }, { enabled: true, allowWrites: true }]) {
     const fx = await createController(t);
     fx.writeConfig({ lab: { ...fx.baseProfile, internalApi } });
-    const bodyFile = fx.writeBodyFile('set.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: '65a1b2c3d4e5f60718293a4b' });
+    const bodyFile = fx.writeBodyFile('set.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: lanNetworkId });
     const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0, hosted);
     const confirm = String((preview.preview as Row).confirmation);
     const denied = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', confirm,
@@ -517,7 +713,7 @@ test('hosted execution sends a granted INT-003 reservation set', async t => {
   const hosted = { UNIFI_AXI_HOSTED: '1' };
   const fx = await createController(t);
   fx.writeConfig({ lab: { ...fx.baseProfile, internalApi: { enabled: true, allowWrites: true, operations: ['setClientReservation'] } } });
-  const bodyFile = fx.writeBodyFile('set.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: '65a1b2c3d4e5f60718293a4b' });
+  const bodyFile = fx.writeBodyFile('set.json', { mac: 'aa:bb:cc:dd:ee:02', fixed_ip: '192.168.10.60', network_id: lanNetworkId });
   const preview = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0, hosted);
   const confirm = String((preview.preview as Row).confirmation);
   const result = await fx.runCli(['client', 'reservation', 'set', '--body-file', bodyFile, '--execute', '--confirm', confirm,
@@ -559,7 +755,7 @@ test('internal mutation never retries on 5xx and keeps accepted when read-back m
   const bodyFile = fx503.writeBodyFile('set.json', {
     mac: 'aa:bb:cc:dd:ee:02',
     fixed_ip: '192.168.10.70',
-    network_id: '65a1b2c3d4e5f60718293a4b',
+    network_id: lanNetworkId,
   });
   const preview = await fx503.runCli(['client', 'reservation', 'set', '--body-file', bodyFile], 0);
   const confirm = String((preview.preview as Row).confirmation);
@@ -582,7 +778,7 @@ test('internal mutation never retries on 5xx and keeps accepted when read-back m
   const bodyFile2 = fxMismatch.writeBodyFile('set2.json', {
     mac: 'aa:bb:cc:dd:ee:02',
     fixed_ip: '192.168.10.71',
-    network_id: '65a1b2c3d4e5f60718293a4b',
+    network_id: lanNetworkId,
   });
   const preview2 = await fxMismatch.runCli(['client', 'reservation', 'set', '--body-file', bodyFile2], 0);
   const confirm2 = String((preview2.preview as Row).confirmation);
@@ -591,35 +787,4 @@ test('internal mutation never retries on 5xx and keeps accepted when read-back m
     0,
   );
   assert.equal((accepted.write as Row).outcome, 'accepted');
-});
-
-test('created reservation replay', async t => {
-  const fx = await createController(t);
-  fx.writeConfig({
-    lab: {
-      ...fx.baseProfile,
-      internalApi: { enabled: true, allowWrites: true, operations: ['setClientReservation'] },
-    },
-  });
-  const body = {
-    mac: 'aa:bb:cc:dd:ee:99',
-    fixed_ip: '192.168.10.99',
-    network_id: '65a1b2c3d4e5f60718293a4b',
-  };
-  const args = ['client', 'reservation', 'set', '--body-file', fx.writeBodyFile('create.json', body)];
-  const preview = await fx.runCli(args);
-  assert.equal((preview.preview as Row).method, 'POST');
-  const execute = [...args, '--execute', '--confirm', String((preview.preview as Row).confirmation), '--request-id', 'req-replay'];
-  const created = await fx.runCli(execute);
-  assert.equal((created.write as Row).outcome, 'verified');
-  const replay = await fx.runCli(execute);
-  assert.equal((replay.write as Row).target, createdUserId);
-  assert.equal((replay.write as Row).auditId, (created.write as Row).auditId);
-  assert.equal((replay.reconciliation as Row).readOnly, true);
-  assert.equal((replay.reconciliation as Row).outcome, 'verified');
-
-  fx.writeBodyFile('create.json', { ...body, fixed_ip: '192.168.10.100' });
-  const changed = await fx.runCli(execute, 1);
-  assert.equal((changed.error as Row).code, 'WRITE_BINDING_MISMATCH');
-  assert.equal(fx.getMutationCount(), 1);
 });

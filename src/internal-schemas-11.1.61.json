@@ -1,6 +1,7 @@
 {
   "version": "11.1.61",
   "apiSurface": "internal",
+  "unofficial": true,
   "transportPrefix": "/proxy/network/api/s/{site}",
   "schemas": {
     "restUserRecord": {
@@ -38,6 +39,34 @@
         }
       }
     },
+    "restNetworkConfRecord": {
+      "type": "object",
+      "required": ["_id"],
+      "properties": {
+        "_id": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" },
+        "name": { "type": "string" },
+        "purpose": { "type": "string" },
+        "ip_subnet": { "type": "string" },
+        "dhcpd_enabled": { "type": "boolean" }
+      }
+    },
+    "restNetworkConfResponse": {
+      "type": "object",
+      "required": ["meta", "data"],
+      "properties": {
+        "meta": {
+          "type": "object",
+          "required": ["rc"],
+          "properties": {
+            "rc": { "type": "string", "const": "ok" }
+          }
+        },
+        "data": {
+          "type": "array",
+          "items": { "$ref": "#/schemas/restNetworkConfRecord" }
+        }
+      }
+    },
     "setClientReservationRequest": {
       "type": "object",
       "additionalProperties": false,
@@ -45,11 +74,17 @@
       "properties": {
         "mac": { "type": "string", "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$" },
         "fixed_ip": { "type": "string", "format": "ipv4" },
-        "network_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
-        "name": { "type": "string", "maxLength": 256 },
-        "note": { "type": "string", "maxLength": 1024 },
-        "local_dns_record_enabled": { "type": "boolean" },
-        "local_dns_record": { "type": "string", "maxLength": 253 }
+        "network_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" }
+      }
+    },
+    "setClientReservationWire": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["use_fixedip", "fixed_ip", "network_id"],
+      "properties": {
+        "use_fixedip": { "type": "boolean", "const": true },
+        "fixed_ip": { "type": "string", "format": "ipv4" },
+        "network_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" }
       }
     },
     "clearClientReservationWire": {

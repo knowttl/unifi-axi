@@ -61,6 +61,11 @@ function vendorFailure(status: number, text: string, apiKey: string, mutation?: 
       const value = (record as Record<string, unknown>)[key];
       if (typeof value === 'string') upstream[key] = clean(value);
     }
+    const meta = (record as Record<string, unknown>).meta;
+    if (upstream.message === undefined && meta && typeof meta === 'object' && !Array.isArray(meta)) {
+      const msg = (meta as Record<string, unknown>).msg;
+      if (typeof msg === 'string' && msg.trim()) upstream.message = clean(msg);
+    }
   } else if (refused && !earlier && text.trim()) upstream.message = clean(text).trim();
   return new UpstreamError(upstream);
 }
@@ -69,9 +74,19 @@ export async function readJson(profile: Profile, apiKey: string, path: string, b
   return readWithPrefix(profile, apiKey, '/proxy/network/integration', path, budget, peer);
 }
 
+const safeSiteRefPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+export function assertSafeSiteReference(siteReference: string): string {
+  if (!safeSiteRefPattern.test(siteReference) || siteReference === '.' || siteReference === '..' || siteReference.includes('..')) {
+    throw new ToolError('RESPONSE_INVALID', 'Controller returned an unsafe site internalReference.');
+  }
+  return siteReference;
+}
+
 export async function readInternalJson(profile: Profile, keyValue: string, siteReference: string, subpath: string, budget = readBudget(), peer?: PeerIdentity): Promise<unknown> {
+  const safeSite = assertSafeSiteReference(siteReference);
   const normalized = subpath.startsWith('/') ? subpath : `/${subpath}`;
-  return readWithPrefix(profile, keyValue, `/proxy/network/api/s/${encodeURIComponent(siteReference)}`, normalized, budget, peer);
+  return readWithPrefix(profile, keyValue, `/proxy/network/api/s/${encodeURIComponent(safeSite)}`, normalized, budget, peer);
 }
 
 async function readWithPrefix(profile: Profile, keyValue: string, prefix: string, path: string, budget: ReadBudget, peer?: PeerIdentity): Promise<unknown> {
@@ -110,8 +125,9 @@ export async function sendMutation(profile: Profile, apiKey: string, path: strin
 }
 
 export async function sendInternalMutation(profile: Profile, keyValue: string, siteReference: string, subpath: string, mutation: Mutation): Promise<unknown> {
+  const safeSite = assertSafeSiteReference(siteReference);
   const normalized = subpath.startsWith('/') ? subpath : `/${subpath}`;
-  return requestJson(profile, keyValue, `/proxy/network/api/s/${encodeURIComponent(siteReference)}${normalized}`, Date.now() + 10_000, readBudget(), false, undefined, mutation);
+  return requestJson(profile, keyValue, `/proxy/network/api/s/${encodeURIComponent(safeSite)}${normalized}`, Date.now() + 10_000, readBudget(), false, undefined, mutation);
 }
 
 async function requestJson(profile: Profile, apiKey: string, path: string, expires: number, budget: ReadBudget, retry: boolean,

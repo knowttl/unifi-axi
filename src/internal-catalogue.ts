@@ -32,7 +32,7 @@ export const internalCatalogue: readonly InternalOperation[] = [
     path: '/proxy/network/api/s/{site}/rest/user',
     effect: 'read',
     status: 'implemented',
-    summary: 'List DHCP fixed IP reservations via the opt-in internal controller API',
+    summary: 'List DHCP fixed IP reservations via the unofficial, opt-in internal controller API',
     versions: internalVersions,
     flags: [
       { name: 'site', type: 'string', required: false },
@@ -50,7 +50,7 @@ export const internalCatalogue: readonly InternalOperation[] = [
     path: '/proxy/network/api/s/{site}/rest/user/{userId}',
     effect: 'read',
     status: 'implemented',
-    summary: 'Show a DHCP fixed IP reservation by user ID or MAC address via the opt-in internal controller API',
+    summary: 'Show a DHCP fixed IP reservation by user ID or MAC address via the unofficial, opt-in internal controller API',
     versions: internalVersions,
     flags: [
       { name: 'site', type: 'string', required: false },
@@ -67,7 +67,7 @@ export const internalCatalogue: readonly InternalOperation[] = [
     path: '/proxy/network/api/s/{site}/rest/user/{userId}',
     effect: 'write',
     status: 'implemented',
-    summary: 'Set or update a DHCP fixed IP reservation (use_fixedip, fixed_ip, network_id) via the opt-in internal controller API',
+    summary: 'Set or change a DHCP fixed IP reservation (use_fixedip, fixed_ip, network_id only) via the unofficial, opt-in internal controller API',
     versions: internalVersions,
     requiresBodyFile: true,
     flags: [
@@ -84,7 +84,7 @@ export const internalCatalogue: readonly InternalOperation[] = [
     path: '/proxy/network/api/s/{site}/rest/user/{userId}',
     effect: 'write',
     status: 'implemented',
-    summary: 'Clear a DHCP fixed IP reservation (use_fixedip: false) via the opt-in internal controller API',
+    summary: 'Clear a DHCP fixed IP reservation (use_fixedip: false) via the unofficial, opt-in internal controller API',
     versions: internalVersions,
     flags: [
       { name: 'site', type: 'string', required: false },

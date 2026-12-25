@@ -1,7 +1,17 @@
 {
   "version": "11.1.61",
   "apiSurface": "internal",
+  "unofficial": true,
   "transportPrefix": "/proxy/network/api/s/{site}",
+  "provenance": {
+    "handWritten": true,
+    "liveCapture": false,
+    "note": "Hand-authored from cited public sources; no real controller payload was captured.",
+    "sources": [
+      "https://github.com/Art-of-WiFi/UniFi-API-client (src/Client.php: edit_client_fixedip, list_users, list_networkconf, set_api_key)",
+      "https://ubntwiki.com/products/software/unifi-controller/api"
+    ]
+  },
   "schemas": {
     "restUserRecord": {
       "type": "object",
@@ -9,16 +19,16 @@
       "properties": {
         "_id": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" },
         "mac": { "type": "string", "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$" },
-        "site_id": { "type": "string" },
-        "name": { "type": "string" },
-        "hostname": { "type": "string" },
-        "note": { "type": "string" },
-        "use_fixedip": { "type": "boolean" },
-        "fixed_ip": { "type": "string" },
-        "network_id": { "type": "string" },
-        "local_dns_record_enabled": { "type": "boolean" },
-        "local_dns_record": { "type": "string" },
-        "blocked": { "type": "boolean" }
+        "site_id": { "type": "string", "nullable": true },
+        "name": { "type": "string", "nullable": true },
+        "hostname": { "type": "string", "nullable": true },
+        "note": { "type": "string", "nullable": true },
+        "use_fixedip": { "type": "boolean", "nullable": true },
+        "fixed_ip": { "type": "string", "nullable": true },
+        "network_id": { "type": "string", "nullable": true },
+        "local_dns_record_enabled": { "type": "boolean", "nullable": true },
+        "local_dns_record": { "type": "string", "nullable": true },
+        "blocked": { "type": "boolean", "nullable": true }
       }
     },
     "restUserResponse": {
@@ -38,6 +48,36 @@
         }
       }
     },
+    "restNetworkConfRecord": {
+      "type": "object",
+      "required": ["_id"],
+      "properties": {
+        "_id": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" },
+        "name": { "type": "string", "nullable": true },
+        "purpose": { "type": "string", "nullable": true },
+        "ip_subnet": { "type": "string", "nullable": true },
+        "dhcpd_enabled": { "type": "boolean", "nullable": true },
+        "dhcpd_gateway_enabled": { "type": "boolean", "nullable": true },
+        "dhcpd_gateway": { "type": "string", "nullable": true }
+      }
+    },
+    "restNetworkConfResponse": {
+      "type": "object",
+      "required": ["meta", "data"],
+      "properties": {
+        "meta": {
+          "type": "object",
+          "required": ["rc"],
+          "properties": {
+            "rc": { "type": "string", "const": "ok" }
+          }
+        },
+        "data": {
+          "type": "array",
+          "items": { "$ref": "#/schemas/restNetworkConfRecord" }
+        }
+      }
+    },
     "setClientReservationRequest": {
       "type": "object",
       "additionalProperties": false,
@@ -45,21 +85,27 @@
       "properties": {
         "mac": { "type": "string", "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$" },
         "fixed_ip": { "type": "string", "format": "ipv4" },
-        "network_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
-        "name": { "type": "string", "maxLength": 256 },
-        "note": { "type": "string", "maxLength": 1024 },
-        "local_dns_record_enabled": { "type": "boolean" },
-        "local_dns_record": { "type": "string", "maxLength": 253 }
+        "network_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" }
+      }
+    },
+    "setClientReservationWire": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["_id", "use_fixedip", "fixed_ip", "network_id"],
+      "properties": {
+        "_id": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" },
+        "use_fixedip": { "type": "boolean", "const": true },
+        "fixed_ip": { "type": "string", "format": "ipv4" },
+        "network_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" }
       }
     },
     "clearClientReservationWire": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["use_fixedip", "fixed_ip", "network_id"],
+      "required": ["_id", "use_fixedip"],
       "properties": {
-        "use_fixedip": { "type": "boolean", "const": false },
-        "fixed_ip": { "type": "string", "const": "" },
-        "network_id": { "type": "string", "const": "" }
+        "_id": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" },
+        "use_fixedip": { "type": "boolean", "const": false }
       }
     }
   }

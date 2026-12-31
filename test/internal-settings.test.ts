@@ -17,7 +17,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const bin = join(root, 'dist', 'bin.js');
 const siteUuid = '9361553d-e20d-45b8-a516-6948ab010011';
 const envKeyName = 'UNIFI_AXI_TEST_INTERNAL_KEY';
-const apiKey = 'synthetic-internal-api-key-999';
+const stubValue = 'synthetic-internal-value-999';
 const switchMac = 'aa:bb:cc:00:00:10';
 const laptop = 'aa:bb:cc:dd:ee:02';
 const nas = 'aa:bb:cc:dd:ee:01';
@@ -80,7 +80,7 @@ async function createController(t: test.TestContext, options: Options = {}) {
         response.end(payload === undefined ? undefined : JSON.stringify(payload));
       };
       const ok = (data: unknown[]) => send(200, { meta: { rc: 'ok' }, data });
-      assert.equal(request.headers['x-api-key'], apiKey);
+      assert.equal(request.headers['x-api-key'], stubValue);
       if (path === '/proxy/network/integration/v1/info') return send(200, { applicationVersion: options.version ?? '11.1.61' });
       if (path === '/proxy/network/integration/v1/sites') {
         return send(200, { offset: 0, limit: 25, count: 1, totalCount: 1, data: [{ id: siteUuid, internalReference: 'default', name: 'Default' }] });
@@ -159,7 +159,7 @@ async function createController(t: test.TestContext, options: Options = {}) {
     const child = spawn(process.execPath, [bin, ...args], {
       cwd: dir,
       env: { ...process.env, HOME: dir, XDG_CONFIG_HOME: dir, XDG_STATE_HOME: dir, UNIFI_AXI_CONFIG: configPath,
-        UNIFI_AXI_WRITE_LOG: join(dir, 'journal'), [envKeyName]: apiKey, ...extraEnv },
+        UNIFI_AXI_WRITE_LOG: join(dir, 'journal'), [envKeyName]: stubValue, ...extraEnv },
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 15_000,
     });
@@ -169,7 +169,7 @@ async function createController(t: test.TestContext, options: Options = {}) {
     const [status] = await once(child, 'close');
     assert.equal(stderr, '', `${args.join(' ')}\n${stderr}`);
     assert.equal(status, expectedCode, `${args.join(' ')}\n${stdout}`);
-    assert.equal(stdout.includes(apiKey), false, 'API key must be redacted');
+    assert.equal(stdout.includes(stubValue), false, 'API key must be redacted');
     assert.equal(stdout.includes('synthetic-device-secret'), false, 'Device secrets must never be printed');
     return decode(stdout) as Row;
   }

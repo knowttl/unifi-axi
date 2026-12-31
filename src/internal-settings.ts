@@ -58,8 +58,8 @@ function recordId(value: string | undefined): string {
 }
 
 function ports(value: unknown, field: string): void {
-  const valid = typeof value === 'string' && value.split(',').every(token => {
-    const match = /^(\d{1,5})(?:-(\d{1,5}))?$/.exec(token);
+  const valid = typeof value === 'string' && value.split(',').every(range => {
+    const match = /^(\d{1,5})(?:-(\d{1,5}))?$/.exec(range);
     const low = Number(match?.[1]), high = Number(match?.[2] ?? match?.[1]);
     return match !== null && low >= 1 && high <= 65535 && low <= high;
   });

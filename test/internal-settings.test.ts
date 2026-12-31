@@ -56,13 +56,29 @@ interface Options {
   // Interrupts the connection after a change reaches the controller.
   dropMutation?: boolean;
   failMutationStatus?: number;
+  // Leaves out of stored v2 records every field that holds its default, as a controller may.
+  omitDefaults?: boolean;
+  // Applies a change but answers a v1 update with no record.
+  emptyUpdateReply?: boolean;
+}
+
+const defaultedFields = ['logging', 'exclude', 'pppoe_use_base_interface', 'kill_switch_enabled', 'next_hop',
+  'invert_address', 'invert_port', 'firewall_group_ids', 'ports', 'port_ranges', 'domains', 'ip_addresses', 'ip_ranges', 'regions'];
+
+function omitDefaulted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(omitDefaulted);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([name, held]) => !defaultedFields.includes(name) || !(held === false || held === '' || (Array.isArray(held) && !held.length)))
+    .map(([name, held]) => [name, omitDefaulted(held)]));
 }
 
 async function createController(t: test.TestContext, options: Options = {}) {
   const users = structuredClone(examples.users) as Row[];
   const devices = structuredClone(examples.devices) as Row[];
+  const stored = (path: string, row: Row) => options.omitDefaults && !path.startsWith('/rest/') ? omitDefaulted(row) as Row : row;
   const records = new Map(collections.map(([path, entry]) =>
-    [path, structuredClone([entry.existing, ...(entry.builtIn ? [entry.builtIn] : [])])]));
+    [path, structuredClone([entry.existing, ...(entry.builtIn ? [entry.builtIn] : [])]).map(row => stored(path, row))]));
   const mutations: { method: string; path: string; body: Row | null }[] = [];
   const internalRequests: string[] = [];
   const state = { onRead: undefined as ((subpath: string) => void) | undefined };
@@ -80,6 +96,7 @@ async function createController(t: test.TestContext, options: Options = {}) {
         response.end(payload === undefined ? undefined : JSON.stringify(payload));
       };
       const ok = (data: unknown[]) => send(200, { meta: { rc: 'ok' }, data });
+      const updated = (row: Row) => ok(options.emptyUpdateReply && request.method === 'PUT' ? [] : [row]);
       assert.equal(request.headers['x-api-key'], stubValue);
       if (path === '/proxy/network/integration/v1/info') return send(200, { applicationVersion: options.version ?? '11.1.61' });
       if (path === '/proxy/network/integration/v1/sites') {
@@ -106,13 +123,13 @@ async function createController(t: test.TestContext, options: Options = {}) {
       if (subpath.startsWith('/rest/user/')) {
         const user = users.find(row => row._id === subpath.slice('/rest/user/'.length))!;
         if (method === 'PUT') Object.assign(user, body);
-        return ok([user]);
+        return updated(user);
       }
       if (subpath.startsWith('/stat/device/')) return ok(devices.filter(row => row.mac === subpath.slice('/stat/device/'.length)));
       if (subpath.startsWith('/rest/device/')) {
         const device = devices.find(row => row._id === subpath.slice('/rest/device/'.length))!;
         Object.assign(device, body);
-        return ok([device]);
+        return updated(device);
       }
 
       const collection = [...records.keys()].find(prefix => subpath === prefix || subpath.startsWith(`${prefix}/`));
@@ -122,7 +139,7 @@ async function createController(t: test.TestContext, options: Options = {}) {
       const index = rows.findIndex(row => row._id === id);
       if (method === 'GET') return v2 ? send(200, rows) : ok(rows);
       if (method === 'POST') {
-        const created = { ...body, _id: `66000000000000000000000${nextId++}` };
+        const created = stored(collection, { ...body, _id: `66000000000000000000000${nextId++}` });
         rows.push(created);
         return v2 ? send(201, created) : ok([created]);
       }
@@ -131,8 +148,8 @@ async function createController(t: test.TestContext, options: Options = {}) {
         rows.splice(index, 1);
         return v2 ? send(204) : ok([]);
       }
-      rows[index] = v2 ? { ...body } : { ...rows[index], ...body };
-      return v2 ? send(200) : ok([rows[index]]);
+      rows[index] = stored(collection, v2 ? { ...body } : { ...rows[index], ...body });
+      return v2 ? send(200) : updated(rows[index]!);
     });
   });
 
@@ -429,4 +446,123 @@ test('a stored record the checks cannot read can still take an unrelated change'
   const update = ['nat', 'update', '--id', String(rule._id), ...fx.body({ enabled: false })];
   assert.equal(outcome(await fx.apply(update, 'req-unrelated')), 'verified');
   assert.deepEqual(fx.records.get('/nat')![0]!.source_filter, { filter_type: 'IID_AND_PORT', address: 'example' });
+});
+
+const natId = '650000000000000000000001';
+const trafficId = '64e000000000000000000001';
+const lab = { type: 'MASQUERADE', description: 'Lab egress', out_interface: '65a1b2c3d4e5f60718293a4d' };
+const streaming = { description: 'Streaming', matching_target: 'DOMAIN', network_id: '65a1b2c3d4e5f60718293a4b',
+  domains: [{ domain: 'video.example' }], target_devices: [{ type: 'ALL_CLIENTS' }] };
+
+test('rules whose defaulted fields the controller omits still match, stay unchanged and verify', async t => {
+  const fx = await createController(t, { omitDefaults: true });
+  const { records } = examples;
+  for (const [words, id, matching, defaulted, path] of [
+    [['nat'], natId, lab, { logging: false, exclude: false, source_filter: { filter_type: 'NONE' } }, '/nat'],
+    [['route', 'traffic'], trafficId, streaming, { kill_switch_enabled: false, next_hop: '', domains: streaming.domains, ip_ranges: [] }, '/trafficroutes'],
+  ] as const) {
+    const sent = fx.mutations.length;
+    assert.equal(outcome(await fx.apply([...words, 'create', ...fx.body(matching)], `req-match-${path.slice(1)}`)), 'no-op', path);
+    assert.equal(outcome(await fx.apply([...words, 'update', '--id', id, ...fx.body(defaulted)], `req-same-${path.slice(1)}`)), 'no-op', path);
+    assert.equal(fx.mutations.length, sent, path);
+
+    const create = [...words, 'create', ...fx.body(records[path].create)];
+    assert.equal(outcome(await fx.apply(create, `req-create-${path.slice(1)}`)), 'verified', path);
+    assert.equal(outcome(await fx.apply(create, `req-again-${path.slice(1)}`)), 'no-op', path);
+    const update = [...words, 'update', '--id', id, ...fx.body({ ...defaulted, enabled: false })];
+    assert.equal(outcome(await fx.apply(update, `req-update-${path.slice(1)}`)), 'verified', path);
+    assert.equal(fx.mutations.length, sent + 2, path);
+
+    const next = [...words, 'update', '--id', id, ...fx.body({ enabled: true })];
+    const confirmation = (await fx.preview(next)).confirmation;
+    fx.records.get(path)![0]!.vendor_field = 'changed elsewhere';
+    assert.equal(errorCode(await fx.run(fx.execute(next, confirmation, `req-stale-${path.slice(1)}`), 1)), 'CONFIRMATION_MISMATCH', path);
+    assert.equal(fx.mutations.length, sent + 2, path);
+  }
+});
+
+test('a sent setting the controller did not keep is not reported as verified', async t => {
+  for (const [words, id, change, path, field] of [
+    [['nat'], natId, { logging: true }, '/nat', 'logging'],
+    [['route', 'traffic'], trafficId, { kill_switch_enabled: true }, '/trafficroutes', 'kill_switch_enabled'],
+    [['route', 'traffic'], trafficId, { domains: [{ domain: 'video.example', ports: [443] }] }, '/trafficroutes', 'domains'],
+  ] as const) {
+    const fx = await createController(t, { omitDefaults: true });
+    fx.state.onRead = () => {
+      if (fx.mutations.length) delete fx.records.get(path)![0]![field];
+    };
+    const update = [...words, 'update', '--id', id, ...fx.body(change)];
+    assert.equal(outcome(await fx.apply(update, 'req-dropped')), 'accepted', field);
+  }
+});
+
+test('a new invalid value is refused on a stored record that already fails validation', async t => {
+  const fx = await createController(t);
+  const nat = fx.records.get('/nat')![0]!;
+  nat.source_filter = { filter_type: 'IID_AND_PORT', address: 'example' };
+  const traffic = fx.records.get('/trafficroutes')![0]!;
+  traffic.target_devices = [{ type: 'FUTURE_TARGET' }, null];
+  traffic.ip_addresses = [null];
+  const forward = fx.records.get('/rest/portforward')![0]!;
+  forward.dst_port = 'unknown';
+  const route = fx.records.get('/rest/routing')![0]!;
+  route['static-route_network'] = 'unknown';
+  for (const [words, record, change] of [
+    [['nat'], nat, { port: 'http' }],
+    [['nat'], nat, { ip_address: '192.168.10.5' }],
+    [['nat'], nat, { destination_filter: { filter_type: 'ADDRESS_AND_PORT', port: '0' } }],
+    [['route', 'traffic'], traffic, { target_devices: [{ type: 'CLIENT' }] }],
+    [['port-forward'], forward, { fwd_port: '0' }],
+    [['port-forward'], forward, { dst_port: '70000' }],
+    [['route', 'static'], route, { 'static-route_nexthop': 'gateway' }],
+  ] as const) {
+    const args = [...words, 'update', '--id', String(record._id), ...fx.body(change)];
+    assert.equal(errorCode(await fx.run(args, 1)), 'INVALID_ARGUMENT', `${words.join(' ')} ${JSON.stringify(change)}`);
+  }
+  assert.equal(fx.mutations.length, 0);
+
+  for (const [words, record] of [[['nat'], nat], [['route', 'traffic'], traffic], [['port-forward'], forward], [['route', 'static'], route]] as const) {
+    const args = [...words, 'update', '--id', String(record._id), ...fx.body({ enabled: false })];
+    assert.equal(outcome(await fx.apply(args, `req-unrelated-${words.join('-')}`)), 'verified', words.join(' '));
+  }
+});
+
+test('static and traffic routes refuse the same malformed subnets', async t => {
+  const fx = await createController(t);
+  const { records } = examples;
+  const staticRoute = (subnet: string) => ['route', 'static', 'create', ...fx.body({ ...records['/rest/routing'].create, 'static-route_network': subnet })];
+  const trafficRoute = (subnet: string, version: string) => ['route', 'traffic', 'create',
+    ...fx.body({ ...records['/trafficroutes'].create, ip_addresses: [{ ip_or_subnet: subnet, ip_version: version }] })];
+  for (const [subnet, version] of [['10.40.0.0/24/extra', 'v4'], ['203.0.113.0/999', 'v4'], ['203.0.113.0/33', 'v4'],
+    ['203.0.113.0/', 'v4'], ['2001:db8::/129', 'v6'], ['fe80::%eth0/64', 'v6']] as const) {
+    assert.equal(errorCode(await fx.run(staticRoute(subnet), 1)), 'INVALID_ARGUMENT', `static ${subnet}`);
+    assert.equal(errorCode(await fx.run(trafficRoute(subnet, version), 1)), 'INVALID_ARGUMENT', `traffic ${subnet}`);
+  }
+  for (const [subnet, version] of [['203.0.113.0/32', 'v4'], ['2001:db8::/128', 'v6']] as const) {
+    await fx.preview(staticRoute(subnet));
+    await fx.preview(trafficRoute(subnet, version));
+  }
+  await fx.preview(trafficRoute('203.0.113.7', 'v4'));
+});
+
+test('a v1 update answered without the record is unknown and is never sent again', async t => {
+  const updates = [
+    ['client', 'metadata', 'set', '--mac', nas],
+    ['switch', 'port', 'set', '--device-mac', switchMac, '--port', '2'],
+    ['switch', 'port', 'reset', '--device-mac', switchMac, '--port', '3'],
+    ...collections.filter(([path]) => path.startsWith('/rest/')).map(([, entry]) =>
+      [...entry.command.split(' '), 'update', '--id', String(entry.existing._id)]),
+  ];
+  const bodies: Row[] = [{ name: 'Storage' }, { isolation: true }, {},
+    ...collections.filter(([path]) => path.startsWith('/rest/')).map(([, entry]) => entry.update as Row)];
+  for (const [index, words] of updates.entries()) {
+    const fx = await createController(t, { emptyUpdateReply: true });
+    const args = [...words, ...(words.includes('reset') ? [] : fx.body(bodies[index]))];
+    const confirmation = (await fx.preview(args)).confirmation;
+    for (const attempt of [1, 2]) {
+      const result = await fx.run(fx.execute(args, confirmation, 'req-empty'), 1);
+      assert.deepEqual([outcome(result), errorCode(result)], ['unknown', 'OUTCOME_UNKNOWN'], `${args.join(' ')} attempt ${attempt}`);
+    }
+    assert.equal(fx.mutations.length, 1, args.join(' '));
+  }
 });

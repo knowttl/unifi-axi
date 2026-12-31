@@ -1,0 +1,982 @@
+{
+  "version": "11.1.61",
+  "apiSurface": "internal",
+  "unofficial": true,
+  "provenance": {
+    "handWritten": true,
+    "liveCapture": false,
+    "note": "Hand-authored from cited public sources; no real controller payload was captured.",
+    "sources": [
+      "https://github.com/Art-of-WiFi/UniFi-API-client (src/Client.php: block_sta, unblock_sta, reconnect_sta, set_sta_name, set_sta_note, list_devices, set_device_settings_base)",
+      "https://github.com/filipowm/go-unifi (generated PortProfile, DevicePortOverrides, Routing and PortForward field definitions)",
+      "https://github.com/Kane610/aiounifi (models/traffic_route.py, models/port_forward.py)",
+      "https://github.com/sirkirby/unifi-mcp (packages/unifi-core: switch_manager, traffic_route models and manager, nat models and manager)"
+    ]
+  },
+  "schemas": {
+    "clientMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1024
+        }
+      }
+    },
+    "portOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "portconf_id": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{24}$"
+        },
+        "native_networkconf_id": {
+          "type": "string",
+          "pattern": "^([a-fA-F0-9]{24})?$"
+        },
+        "tagged_vlan_mgmt": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "block_all",
+            "custom"
+          ]
+        },
+        "excluded_networkconf_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{24}$"
+          }
+        },
+        "voice_networkconf_id": {
+          "type": "string",
+          "pattern": "^([a-fA-F0-9]{24})?$"
+        },
+        "forward": {
+          "type": "string",
+          "enum": [
+            "all",
+            "native",
+            "customize",
+            "disabled"
+          ]
+        },
+        "poe_mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "pasv24",
+            "passthrough",
+            "off"
+          ]
+        },
+        "isolation": {
+          "type": "boolean"
+        },
+        "autoneg": {
+          "type": "boolean"
+        },
+        "full_duplex": {
+          "type": "boolean"
+        },
+        "stp_port_mode": {
+          "type": "boolean"
+        },
+        "speed": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 100000,
+          "enum": [
+            10,
+            100,
+            1000,
+            2500,
+            5000,
+            10000,
+            20000,
+            25000,
+            40000,
+            50000,
+            100000
+          ]
+        },
+        "egress_rate_limit_kbps_enabled": {
+          "type": "boolean"
+        },
+        "egress_rate_limit_kbps": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 9999999
+        },
+        "stormctrl_type": {
+          "type": "string",
+          "enum": [
+            "level",
+            "rate"
+          ]
+        },
+        "stormctrl_bcast_enabled": {
+          "type": "boolean"
+        },
+        "stormctrl_bcast_level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "stormctrl_bcast_rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14880000
+        },
+        "stormctrl_mcast_enabled": {
+          "type": "boolean"
+        },
+        "stormctrl_mcast_level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "stormctrl_mcast_rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14880000
+        },
+        "stormctrl_ucast_enabled": {
+          "type": "boolean"
+        },
+        "stormctrl_ucast_level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "stormctrl_ucast_rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14880000
+        }
+      }
+    },
+    "portProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "native_networkconf_id": {
+          "type": "string",
+          "pattern": "^([a-fA-F0-9]{24})?$"
+        },
+        "tagged_vlan_mgmt": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "block_all",
+            "custom"
+          ]
+        },
+        "excluded_networkconf_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{24}$"
+          }
+        },
+        "voice_networkconf_id": {
+          "type": "string",
+          "pattern": "^([a-fA-F0-9]{24})?$"
+        },
+        "forward": {
+          "type": "string",
+          "enum": [
+            "all",
+            "native",
+            "customize",
+            "disabled"
+          ]
+        },
+        "poe_mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off"
+          ]
+        },
+        "isolation": {
+          "type": "boolean"
+        },
+        "autoneg": {
+          "type": "boolean"
+        },
+        "full_duplex": {
+          "type": "boolean"
+        },
+        "stp_port_mode": {
+          "type": "boolean"
+        },
+        "speed": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 100000,
+          "enum": [
+            10,
+            100,
+            1000,
+            2500,
+            5000,
+            10000,
+            20000,
+            25000,
+            40000,
+            50000,
+            100000
+          ]
+        },
+        "egress_rate_limit_kbps_enabled": {
+          "type": "boolean"
+        },
+        "egress_rate_limit_kbps": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 9999999
+        },
+        "stormctrl_type": {
+          "type": "string",
+          "enum": [
+            "level",
+            "rate"
+          ]
+        },
+        "stormctrl_bcast_enabled": {
+          "type": "boolean"
+        },
+        "stormctrl_bcast_level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "stormctrl_bcast_rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14880000
+        },
+        "stormctrl_mcast_enabled": {
+          "type": "boolean"
+        },
+        "stormctrl_mcast_level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "stormctrl_mcast_rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14880000
+        },
+        "stormctrl_ucast_enabled": {
+          "type": "boolean"
+        },
+        "stormctrl_ucast_level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "stormctrl_ucast_rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 14880000
+        },
+        "op_mode": {
+          "type": "string",
+          "enum": [
+            "switch"
+          ]
+        },
+        "setting_preference": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "manual"
+          ]
+        },
+        "lldpmed_enabled": {
+          "type": "boolean"
+        },
+        "lldpmed_notify_enabled": {
+          "type": "boolean"
+        },
+        "port_keepalive_enabled": {
+          "type": "boolean"
+        },
+        "port_security_enabled": {
+          "type": "boolean"
+        },
+        "port_security_mac_address": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
+          }
+        },
+        "dot1x_ctrl": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "force_authorized",
+            "force_unauthorized",
+            "mac_based",
+            "multi_host"
+          ]
+        },
+        "dot1x_idle_timeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "createRequired": [
+        "name"
+      ]
+    },
+    "staticRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "static-route"
+          ]
+        },
+        "static-route_type": {
+          "type": "string",
+          "enum": [
+            "nexthop-route",
+            "interface-route",
+            "blackhole"
+          ]
+        },
+        "static-route_network": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "static-route_nexthop": {
+          "type": "string"
+        },
+        "static-route_interface": {
+          "type": "string"
+        },
+        "static-route_distance": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        },
+        "gateway_type": {
+          "type": "string",
+          "enum": [
+            "default",
+            "switch"
+          ]
+        },
+        "gateway_device": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
+        }
+      },
+      "createRequired": [
+        "name",
+        "static-route_type",
+        "static-route_network"
+      ]
+    },
+    "trafficRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "matching_target": {
+          "type": "string",
+          "enum": [
+            "DOMAIN",
+            "IP",
+            "REGION",
+            "INTERNET"
+          ]
+        },
+        "network_id": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{24}$"
+        },
+        "kill_switch_enabled": {
+          "type": "boolean"
+        },
+        "next_hop": {
+          "type": "string"
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "domain"
+            ],
+            "properties": {
+              "domain": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              },
+              "port_ranges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "port_start",
+                    "port_stop"
+                  ],
+                  "properties": {
+                    "port_start": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    "port_stop": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ip_addresses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ip_or_subnet",
+              "ip_version"
+            ],
+            "properties": {
+              "ip_or_subnet": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "ip_version": {
+                "type": "string",
+                "enum": [
+                  "v4",
+                  "v6"
+                ]
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              },
+              "port_ranges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "port_start",
+                    "port_stop"
+                  ],
+                  "properties": {
+                    "port_start": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    "port_stop": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ip_ranges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ip_start",
+              "ip_stop",
+              "ip_version"
+            ],
+            "properties": {
+              "ip_start": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "ip_stop": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "ip_version": {
+                "type": "string",
+                "enum": [
+                  "v4",
+                  "v6"
+                ]
+              }
+            }
+          }
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S",
+            "maxLength": 8
+          }
+        },
+        "target_devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "ALL_CLIENTS",
+                  "CLIENT",
+                  "NETWORK"
+                ]
+              },
+              "client_mac": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
+              },
+              "network_id": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{24}$"
+              }
+            }
+          }
+        }
+      },
+      "createRequired": [
+        "description",
+        "matching_target",
+        "network_id",
+        "target_devices"
+      ]
+    },
+    "portForward": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "pfwd_interface": {
+          "type": "string",
+          "pattern": "^(wan[2-9]?|both|all)$"
+        },
+        "src": {
+          "type": "string",
+          "pattern": "^!?(any|[0-9./-]+)$"
+        },
+        "destination_ip": {
+          "type": "string",
+          "pattern": "^(any|[0-9.]+)$"
+        },
+        "dst_port": {
+          "type": "string"
+        },
+        "fwd": {
+          "type": "string",
+          "format": "ipv4"
+        },
+        "fwd_port": {
+          "type": "string"
+        },
+        "proto": {
+          "type": "string",
+          "enum": [
+            "tcp_udp",
+            "tcp",
+            "udp"
+          ]
+        },
+        "log": {
+          "type": "boolean"
+        }
+      },
+      "createRequired": [
+        "name",
+        "dst_port",
+        "fwd",
+        "fwd_port"
+      ]
+    },
+    "natRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "DNAT",
+            "SNAT",
+            "MASQUERADE"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "rule_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "all",
+            "tcp_udp",
+            "tcp",
+            "udp"
+          ]
+        },
+        "ip_version": {
+          "type": "string",
+          "enum": [
+            "IPV4"
+          ]
+        },
+        "in_interface": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{24}$"
+        },
+        "out_interface": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{24}$"
+        },
+        "ip_address": {
+          "type": "string",
+          "format": "ipv4"
+        },
+        "port": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "logging": {
+          "type": "boolean"
+        },
+        "exclude": {
+          "type": "boolean"
+        },
+        "pppoe_use_base_interface": {
+          "type": "boolean"
+        },
+        "source_filter": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "filter_type"
+          ],
+          "properties": {
+            "filter_type": {
+              "type": "string",
+              "enum": [
+                "NONE",
+                "ADDRESS_AND_PORT",
+                "FIREWALL_GROUPS",
+                "NETWORK_CONF"
+              ]
+            },
+            "address": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "port": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "invert_address": {
+              "type": "boolean"
+            },
+            "invert_port": {
+              "type": "boolean"
+            },
+            "firewall_group_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{24}$"
+              }
+            },
+            "network_conf_id": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{24}$"
+            }
+          }
+        },
+        "destination_filter": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "filter_type"
+          ],
+          "properties": {
+            "filter_type": {
+              "type": "string",
+              "enum": [
+                "NONE",
+                "ADDRESS_AND_PORT",
+                "FIREWALL_GROUPS",
+                "NETWORK_CONF"
+              ]
+            },
+            "address": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "port": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "invert_address": {
+              "type": "boolean"
+            },
+            "invert_port": {
+              "type": "boolean"
+            },
+            "firewall_group_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{24}$"
+              }
+            },
+            "network_conf_id": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{24}$"
+            }
+          }
+        }
+      },
+      "createRequired": [
+        "type",
+        "description"
+      ]
+    },
+    "settingRecord": {
+      "type": "object",
+      "required": [
+        "_id"
+      ],
+      "properties": {
+        "_id": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{24}$"
+        }
+      }
+    },
+    "v1Response": {
+      "type": "object",
+      "required": [
+        "meta",
+        "data"
+      ],
+      "properties": {
+        "meta": {
+          "type": "object",
+          "required": [
+            "rc"
+          ],
+          "properties": {
+            "rc": {
+              "type": "string",
+              "const": "ok"
+            }
+          }
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/schemas/settingRecord"
+          }
+        }
+      }
+    },
+    "v2List": {
+      "type": "array",
+      "items": {
+        "$ref": "#/schemas/settingRecord"
+      }
+    },
+    "commandResponse": {
+      "type": "object",
+      "required": [
+        "meta",
+        "data"
+      ],
+      "properties": {
+        "meta": {
+          "type": "object",
+          "required": [
+            "rc"
+          ],
+          "properties": {
+            "rc": {
+              "type": "string",
+              "const": "ok"
+            }
+          }
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "deviceRecord": {
+      "type": "object",
+      "required": [
+        "_id",
+        "mac"
+      ],
+      "properties": {
+        "_id": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{24}$"
+        },
+        "mac": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
+        },
+        "name": {
+          "type": "string",
+          "nullable": true
+        },
+        "port_table": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "port_idx"
+            ],
+            "properties": {
+              "port_idx": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 512
+              }
+            }
+          }
+        },
+        "port_overrides": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "port_idx"
+            ],
+            "properties": {
+              "port_idx": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 512
+              }
+            }
+          }
+        }
+      }
+    },
+    "deviceResponse": {
+      "type": "object",
+      "required": [
+        "meta",
+        "data"
+      ],
+      "properties": {
+        "meta": {
+          "type": "object",
+          "required": [
+            "rc"
+          ],
+          "properties": {
+            "rc": {
+              "type": "string",
+              "const": "ok"
+            }
+          }
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/schemas/deviceRecord"
+          }
+        }
+      }
+    }
+  }
+}

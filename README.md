@@ -70,7 +70,7 @@ Two optional discovery paths ship; either one is sufficient, and normal read com
 ## Commands
 
 Run `unifi-axi commands` for the offline catalogue with each operation's id, effect and status.
-Each row's `apiSurface` is `official` or `internal`, and the four internal `client reservation` operations are listed with their effect even while the internal API is disabled.
+Each row's `apiSurface` is `official` or `internal`, and the internal operations are listed with their effect even while the internal API is disabled.
 Run `unifi-axi <command> --help` for flags, defaults and effects.
 Global flags: `--help`, `--config <absolute-path>`, `--profile <name>`, `--site <site-id>`, `--full`.
 
@@ -84,6 +84,7 @@ Global flags: `--help`, `--config <absolute-path>`, `--profile <name>`, `--site 
 | Switching | `switching lag`, `switching mc-lag-domain`, `switching switch-stack` (each `list` and `show`) |
 | Networks | `network create`, `network update`, `network delete` |
 | Write recovery | `write show --request-id <id>`, `write reconcile --request-id <id>` |
+| Unofficial, opt-in | `client reservation list/show/set/clear`, `client block/unblock/reconnect`, `client metadata list/show/set`, `switch port list/set/reset`, `switch port-profile`, `route static`, `route traffic`, `port-forward`, `nat` (the last five each `list/show/create/update/delete`) |
 
 Unimplemented operations exit 1 with `NOT_IMPLEMENTED` before network access.
 At the current head every catalogue entry reports `implemented`.
@@ -261,25 +262,50 @@ Keep all certificate verification enabled, then check the profile with `unifi-ax
 
 `docs/ui-coverage-ledger.json` tracks UniFi Network 11.1 UI setting areas (`clients-dhcp`, `networks`, `wifi`, `firewall`, `acl`, `dns`, `traffic-lists`, `vouchers`, `hotspot-guests`, `switch-ports-profiles`, `routing-port-forwards`, `device-radio`, `wan-vpn-radius`, and `site-security-system`) mapped to `official`, `internal`, or `gap` surfaces. `pnpm test` and `pnpm check` (through `test/ui-coverage-ledger.test.ts`) fail on undocumented drift between the ledger, `src/commands.json`, and the internal command registry.
 
-**Scope decision (2026-12-25):** The owner revisited the earlier "official API only" scope decision to permit UniFi's unofficial internal controller API exclusively for DHCP fixed IP reservations on clients (`client reservation list`, `show`, `set`, and `clear`), opt-in and off by default, authenticating only with the existing API key. No other internal API coverage is in scope under this decision.
+**Scope decision (2026-12-31):** On 2026-12-25 the owner permitted UniFi's unofficial internal controller API for DHCP fixed IP reservations only.
+The owner then answered question `ec6c0feb-99a0-4744-bfe6-7dab88ba7587` with "Add all fifteen", which widens that decision to the fifteen settings the ledger marked as planned.
+This release covers reservations, client block, reconnect and alias, switch ports and port profiles, static and traffic routes, port forwarding and NAT (ledger items UI-008 and UI-073 to UI-077).
+The other nine stay planned.
 
-Official-only mode is the default. Settings absent from Ubiquiti's official Integration API — limited for now to DHCP fixed IP reservations (`client reservation list`, `show`, `set`, and `clear` over `/proxy/network/api/s/{site}/rest/user`, with read-only subnet validation against `/proxy/network/api/s/{site}/rest/networkconf`) — are isolated behind an opt-in, unofficial internal API adapter:
+Official-only mode is the default.
+Settings absent from Ubiquiti's official Integration API are isolated behind an opt-in, unofficial internal API adapter:
 
 - Disabled by default (`INTERNAL_API_DISABLED` before any network call), because it is an unofficial controller surface.
   This opt-in chooses the surface and is not a permission limit.
   Enable it per profile with `"internalApi": { "enabled": true }` (or `UNIFI_AXI_INTERNAL_API='{"enabled":true}'` for an environment profile).
+  A profile that already enabled it for reservations can run the newer change commands too, unless it lists `internalApi.operations`.
 - Internal writes then follow the same write setting as official writes.
-  `internalApi.allowWrites` and `internalApi.operations` (`"setClientReservation"`, `"clearClientReservation"`) are optional restrictions.
+  `internalApi.allowWrites` and `internalApi.operations` are optional restrictions.
+  `internalApi.operations` takes operation names such as `setClientReservation`, `blockClient`, `setSwitchPort` or `createPortForward`.
+  `unifi-axi <command>` with `--execute` names the grant it needs when it is refused.
   When `internalApi.allowWrites` is absent, `writes.allowWrites` applies.
   `writes.operations` applies to internal writes only when both `internalApi.allowWrites` and `internalApi.operations` are absent.
   `UNIFI_AXI_READ_ONLY=1` refuses all writes.
 - Every internal help, read, write preview, receipt, and error response includes explicit `apiSurface: internal` and `unofficial: true` metadata and never mixes with `/proxy/network/integration` calls.
-- Writes touch only the reservation fields on an existing client (`_id`, `use_fixedip`, `fixed_ip`, `network_id` on set/change; `_id` and `use_fixedip: false` on clear, matching `Art-of-WiFi/UniFi-API-client`'s `edit_client_fixedip`); unknown clients, invalid IPs, gateway addresses (`ip_subnet` interface and `dhcpd_gateway`), non-DHCP networks (`purpose` other than `corporate`/`guest`, `dhcpd_enabled` not `true`, `0.0.0.0/0`), addresses outside the target network's subnet, and addresses already reserved for another client are refused before writing.
-- Schemas are version-pinned (`src/internal-schemas-11.1.61.json`, supporting Network `11.1.61`); unpinned controller versions fail closed with `UNVERIFIED_API_VERSION`.
+- Schemas are version-pinned (`src/internal-schemas-11.1.61.json` and `src/internal-settings-schemas-11.1.61.json`, supporting Network `11.1.61`).
+  Unpinned controller versions fail closed with `UNVERIFIED_API_VERSION`.
 - Internal writes enforce the same safety invariants as official writes: preview-first, exact confirmation binding, pre-send drift check, durable `WriteJournal` ownership (`write show` / `write reconcile`), no mutation retries, secret redaction (following `showSecrets`), and read-back verification.
+  A change made by someone else after the preview refuses the write.
+  An interrupted write reports `OUTCOME_UNKNOWN` and is never sent again.
 - Hosted execution runs internal reads, and runs internal writes when the profile sets `internalApi.allowWrites: true` and an `internalApi.operations` list.
   A controller refusal returns `WRITE_REJECTED` with the controller's HTTP status.
-- Authentication uses only the existing `X-API-KEY` API key (no username/password, cookie, or session login). Live controller behavior of the internal API with `X-API-KEY` remains unverified without a real controller.
+- Authentication uses only the existing `X-API-KEY` API key (no username/password, cookie, or session login).
+  Payload shapes come from public client libraries, not from a capture.
+  Live controller behavior of the internal API with `X-API-KEY` remains unverified without a real controller.
+
+What each group changes:
+
+- DHCP reservations touch only the reservation fields on an existing client (`_id`, `use_fixedip`, `fixed_ip`, `network_id` on set and change, `_id` and `use_fixedip: false` on clear).
+  Unknown clients, invalid IPs, gateway addresses, non-DHCP networks, addresses outside the target subnet and addresses reserved for another client are refused before writing.
+- `client block`, `unblock` and `reconnect` take `--mac` of a known client.
+  A reconnect leaves nothing to read back, so its outcome stays `accepted`.
+- `client metadata set` changes only the alias (`name`) and `note`.
+- `switch port set` and `reset` take `--device-mac` and `--port`.
+  The controller replaces a device's whole override list, so the other ports are sent back exactly as read.
+- `update` on port profiles, routes, port forwarding and NAT changes only the fields in the body file and keeps the rest, unlike an official `update`.
+  A `create` that matches an existing record sends nothing, and a `create` reusing another record's name is refused with `NAME_CONFLICT`.
+  Controller-managed records are refused with `PROTECTED_RECORD`.
+- `unifi-axi <command> --help` lists the accepted body fields.
 
 ## Limitations
 
@@ -288,7 +314,8 @@ Official-only mode is the default. Settings absent from Ubiquiti's official Inte
 - Known vendor contract conflicts are blocked rather than normalized, for example all 11.0.97 and 11.1.61 device reads fail with `CONTRACT_CONFLICT` (CF-007), and unknown named firewall protocols are refused.
   The conflict registry is `src/contract-conflicts.json` and the reviewed resolutions are in `src/normalization-ledger.json`.
 - WAN, VPN and RADIUS changes, UniFi OS backup and restore, firmware upgrades and administrator management are absent from the vendor contracts.
-- SSH is excluded. Per the 2026-12-25 owner scope decision, the unofficial internal controller API is enabled only for DHCP fixed IP reservations (opt-in per profile with `internalApi.enabled: true`) and uses only the existing API key; no other internal controller endpoints are covered.
+- SSH is excluded.
+  The unofficial internal controller API covers only the commands listed under [UI Coverage Ledger and Opt-In Internal API Adapter](#ui-coverage-ledger-and-opt-in-internal-api-adapter), is opt-in per profile with `internalApi.enabled: true` and uses only the existing API key.
 - The vendor offers no atomic conditional write, so concurrent changes can still occur after the final pre-dispatch read.
 - All 32 live mutation probes remain unrun.
   Verification uses local synthetic controllers only and performs no router reads or writes.

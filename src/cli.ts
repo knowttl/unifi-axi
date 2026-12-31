@@ -13,6 +13,8 @@ import { UpstreamError } from './transport.js';
 import { contractValidator } from './validation.js';
 import { findInternalOperation, internalCatalogue, internalExamplesFor, internalReadOperations, internalWriteOperations, type InternalOperation } from './internal-catalogue.js';
 import { internalOptInHelp, readInternalOperation, writeInternalOperation } from './internal-api.js';
+import type { SchemaProperty } from './internal-context.js';
+import { settingsSchema } from './internal-settings.js';
 
 const auxiliary = [
   { command: 'commands', summary: 'List all documented vendor commands', status: 'implemented', effect: 'read' },
@@ -49,7 +51,7 @@ function flagsFor(operation?: Operation, internalOp?: InternalOperation): Flag[]
   if (internalOp) {
     flags.push({ name: 'profile', type: 'string', required: false }, { name: 'config', type: 'string', required: false });
     for (const flag of internalOp.flags) {
-      flags.push({ name: flag.name, type: flag.type, required: flag.required, default: flag.default });
+      flags.push({ name: flag.name, type: flag.type, required: flag.required, default: flag.default, ...(flag.schema ? { schema: flag.schema } : {}) });
     }
     if (internalOp.effect === 'read') flags.push({ name: 'full', type: 'switch', required: false });
     if (internalOp.effect === 'write') {
@@ -73,6 +75,21 @@ function flagsFor(operation?: Operation, internalOp?: InternalOperation): Flag[]
       { name: 'confirm', type: 'string', required: false }, { name: 'request-id', type: 'string', required: false });
   }
   return flags;
+}
+
+// A required field is needed only when the command creates a record.
+function bodyFields(operation: InternalOperation): { name: string; type: string; required: boolean; values: string | null }[] {
+  const schema = settingsSchema(operation.versions[0]!, operation.bodySchema!);
+  const required = operation.action === 'create' ? schema.createRequired ?? [] : [];
+  const shape = (field: SchemaProperty): string | null => {
+    if (field.enum) return field.enum.join('|');
+    if (field.properties) return `{${Object.entries(field.properties).map(([key, child]) => child.enum ? `${key}: ${child.enum.join('|')}` : key).join(', ')}}`;
+    const items = field.items && shape(field.items);
+    return items ? `[${items}]` : null;
+  };
+  return Object.entries(schema.properties!).map(([name, field]) => ({
+    name, type: field.type ?? 'object', required: required.includes(name), values: shape(field),
+  }));
 }
 
 function output(value: Parameters<typeof encode>[0], code = 0): number {
@@ -156,8 +173,11 @@ export async function main(args: string[]): Promise<number> {
           ? 'Preview by default. Execution requires the internal API opt-in, a matching confirmation and a stable request ID. UNIFI_AXI_READ_ONLY, a profile write restriction, or hosted execution without internalApi.allowWrites: true and an internalApi.operations list refuses it.'
           : 'Validated internal API read data with explicit apiSurface: internal and unofficial: true metadata.',
         ...(internalOp.requiresBodyFile ? {
-          bodyFile: 'JSON request bodies must be owner-only files (chmod 600 on POSIX; protected ACL on Windows). Only mac, fixed_ip and network_id are accepted; writes change only reservation fields.',
+          bodyFile: `JSON request bodies must be owner-only files (chmod 600 on POSIX; protected ACL on Windows). ${internalOp.bodySchema
+            ? 'Only the listed bodyFields are accepted.'
+            : 'Only mac, fixed_ip and network_id are accepted; writes change only reservation fields.'}`,
         } : {}),
+        ...(internalOp.bodySchema ? { bodyFields: bodyFields(internalOp) } : {}),
         flags: flags.map(({ name, type, required, default: fallback }) => ({
           name: `--${name}`, type, required, default: fallback ?? null,
         })),
@@ -263,7 +283,7 @@ export async function main(args: string[]): Promise<number> {
       const { profile } = await profiles.select(values.profile);
       if (secretsShown(profile)) redactor.showVendorSecrets();
       if (earlierSecrets(profile)) redactor.keepEarlierNotice();
-      const result = await readInternalOperation(profiles, values.profile, redactor, internalOp, values, seen.has('all'));
+      const result = await readInternalOperation(profiles, values.profile, redactor, internalOp, values, seen);
       const truncated: { path: string; originalSize: number }[] = [];
       const bound = (item: unknown, path: string): unknown => {
         if (typeof item === 'string' && item.length > 1000 && !seen.has('full')) {

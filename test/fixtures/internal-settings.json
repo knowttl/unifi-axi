@@ -1,0 +1,58 @@
+{
+  "note": "Synthetic examples of the unofficial controller records, hand-authored from the public sources listed in src/internal-settings-schemas-11.1.61.json. No controller was contacted.",
+  "users": [
+    { "_id": "507f1f77bcf86cd799439011", "mac": "aa:bb:cc:dd:ee:01", "hostname": "nas-box", "name": "NAS", "note": "Primary storage", "blocked": false, "is_wired": true, "last_seen": 1700003600, "usergroup_id": "507f1f77bcf86cd7994390aa" },
+    { "_id": "507f1f77bcf86cd799439022", "mac": "aa:bb:cc:dd:ee:02", "hostname": "work-laptop", "blocked": true }
+  ],
+  "devices": [
+    {
+      "_id": "64b000000000000000000001",
+      "mac": "aa:bb:cc:00:00:10",
+      "name": "Example switch",
+      "x_authkey": "synthetic-device-secret",
+      "port_table": [
+        { "port_idx": 1, "name": "Port 1", "up": true, "speed": 1000 },
+        { "port_idx": 2, "name": "Port 2", "up": false, "speed": 0 },
+        { "port_idx": 3, "name": "Port 3", "up": true, "speed": 100 }
+      ],
+      "port_overrides": [
+        { "port_idx": 1, "name": "Uplink", "native_networkconf_id": "65a1b2c3d4e5f60718293a4b", "stormctrl_bcast_enabled": true, "vendor_field": "kept" },
+        { "port_idx": 3, "name": "Camera", "poe_mode": "auto" }
+      ]
+    }
+  ],
+  "records": {
+    "/rest/portconf": {
+      "command": "switch port-profile",
+      "existing": { "_id": "64c000000000000000000001", "name": "Trunk", "forward": "all", "poe_mode": "auto", "vendor_field": "kept" },
+      "builtIn": { "_id": "64c000000000000000000002", "name": "All", "attr_no_edit": true, "attr_no_delete": true },
+      "create": { "name": "Cameras", "forward": "native", "native_networkconf_id": "65a1b2c3d4e5f60718293a4c", "poe_mode": "auto", "isolation": true },
+      "update": { "poe_mode": "off" }
+    },
+    "/rest/routing": {
+      "command": "route static",
+      "existing": { "_id": "64d000000000000000000001", "name": "Lab", "type": "static-route", "enabled": true, "static-route_type": "nexthop-route", "static-route_network": "10.30.0.0/24", "static-route_nexthop": "192.168.10.2", "vendor_field": "kept" },
+      "create": { "name": "Storage", "static-route_type": "nexthop-route", "static-route_network": "10.40.0.0/24", "static-route_nexthop": "192.168.10.3", "static-route_distance": 5 },
+      "update": { "static-route_nexthop": "192.168.10.9" }
+    },
+    "/trafficroutes": {
+      "command": "route traffic",
+      "existing": { "_id": "64e000000000000000000001", "description": "Streaming", "enabled": true, "matching_target": "DOMAIN", "network_id": "65a1b2c3d4e5f60718293a4b", "domains": [{ "domain": "video.example", "ports": [], "port_ranges": [] }], "ip_addresses": [], "ip_ranges": [], "regions": [], "target_devices": [{ "type": "ALL_CLIENTS" }], "vendor_field": "kept" },
+      "create": { "description": "Office over tunnel", "matching_target": "IP", "network_id": "65a1b2c3d4e5f60718293a4c", "ip_addresses": [{ "ip_or_subnet": "203.0.113.0/24", "ip_version": "v4" }], "target_devices": [{ "type": "CLIENT", "client_mac": "aa:bb:cc:dd:ee:01" }] },
+      "update": { "enabled": false }
+    },
+    "/rest/portforward": {
+      "command": "port-forward",
+      "existing": { "_id": "64f000000000000000000001", "name": "Web", "enabled": true, "pfwd_interface": "wan", "src": "any", "dst_port": "443", "fwd": "192.168.10.20", "fwd_port": "443", "proto": "tcp", "log": false, "vendor_field": "kept" },
+      "create": { "name": "Game", "dst_port": "27000-27015", "fwd": "192.168.10.30", "fwd_port": "27000-27015" },
+      "update": { "fwd": "192.168.10.21" }
+    },
+    "/nat": {
+      "command": "nat",
+      "existing": { "_id": "650000000000000000000001", "type": "MASQUERADE", "description": "Lab egress", "enabled": true, "rule_index": 4, "out_interface": "65a1b2c3d4e5f60718293a4d", "protocol": "all", "ip_version": "IPV4", "setting_preference": "manual", "is_predefined": false, "source_filter": { "filter_type": "NONE" }, "destination_filter": { "filter_type": "NONE" }, "vendor_field": "kept" },
+      "builtIn": { "_id": "650000000000000000000002", "type": "MASQUERADE", "description": "Default egress", "rule_index": 9, "out_interface": "65a1b2c3d4e5f60718293a4d", "is_predefined": true },
+      "create": { "type": "DNAT", "description": "Redirect DNS", "in_interface": "65a1b2c3d4e5f60718293a4b", "ip_address": "192.168.10.53", "destination_filter": { "filter_type": "ADDRESS_AND_PORT", "port": "53" } },
+      "update": { "enabled": false }
+    }
+  }
+}

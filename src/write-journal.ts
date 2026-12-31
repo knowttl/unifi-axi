@@ -52,6 +52,7 @@ export interface Intent {
   bodyKeys: string[];
   selectors?: Record<string, string>;
   targets?: string[];
+  switchPort?: { mac: string; port: number };
   ackDigest?: AckDigest;
 }
 
@@ -107,9 +108,12 @@ export class WriteJournal {
           Object.keys(value.ackDigest).sort().join() !== 'hash,salt' ||
           typeof value.ackDigest.salt !== 'string' || !hash.test(value.ackDigest.salt) ||
           typeof value.ackDigest.hash !== 'string' || !hash.test(value.ackDigest.hash))) ||
+        (value.switchPort !== undefined && (!isInternal || !value.switchPort || typeof value.switchPort !== 'object' ||
+          Object.keys(value.switchPort).sort().join() !== 'mac,port' || typeof value.switchPort.mac !== 'string' ||
+          !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(value.switchPort.mac) || !Number.isInteger(value.switchPort.port) || value.switchPort.port < 1)) ||
         (['OP-043', 'OP-076'].includes(value.operation) && value.targets === undefined) ||
         (value.operation === 'OP-045' && ['accepted', 'verified'].includes(value.outcome) && !value.targets?.length) ||
-        Object.keys(value).filter(key => !['selectors', 'targets', 'rejection', 'ackDigest'].includes(key)).sort().join() !== 'auditId,binding,bodyHash,bodyKeys,confirmation,identity,operation,outcome,site,target,version') return corrupt();
+        Object.keys(value).filter(key => !['selectors', 'targets', 'switchPort', 'rejection', 'ackDigest'].includes(key)).sort().join() !== 'auditId,binding,bodyHash,bodyKeys,confirmation,identity,operation,outcome,site,target,version') return corrupt();
     value.site = value.site.toLowerCase();
     value.target = value.target?.toLowerCase() ?? null;
     return value;

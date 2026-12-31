@@ -1,70 +1,21 @@
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { application, sites } from './application.js';
-import { internalVersions, type InternalOperation } from './internal-catalogue.js';
-import internalSchema11161 from './internal-schemas-11.1.61.json' with { type: 'json' };
-import { PrivateFiles } from './private-file.js';
-import { internalApiEnabled, internalWriteAllowed, Profiles, type Selection } from './profiles.js';
+import type { InternalOperation } from './internal-catalogue.js';
+import {
+  cleanControllerText, fetchUserById, fetchUsers, getSchemaBundle, internalContext, metaMsgDetail, normalizeMac, normalizeUserId,
+  readBodyFile, requireInternalWritePolicy, resolveInternalSite, validateAgainstSchema, validateRestUserResponse,
+  type ChangeKind, type InternalChange, type InternalContext, type InternalSchemaBundle, type InternalUserRecord, type ResolvedSite,
+} from './internal-context.js';
+import { internalSettingsKind, readInternalSettings } from './internal-settings.js';
+import { Profiles } from './profiles.js';
 import { ToolError, type Redactor } from './security.js';
-import { assertSafeSiteReference, readInternalJson, sendInternalMutation, UpstreamError, type PeerIdentity } from './transport.js';
+import { internalPath, readInternalJson, sendInternalMutation, UpstreamError } from './transport.js';
 import { digest, rejectionMessage, WriteJournal, type Intent } from './write-journal.js';
 
-const macPattern = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
-const objectIdPattern = /^[a-fA-F0-9]{24}$/;
+export { internalOptInHelp } from './internal-context.js';
+
 const networkIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
 const cidrPattern = /^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/;
 const dhcpAllowedPurposes = new Set(['corporate', 'guest']);
-
-export const internalOptInHelp = 'Enable the unofficial internal API in the selected profile with "internalApi": { "enabled": true } (or UNIFI_AXI_INTERNAL_API=\'{"enabled":true}\' for an environment profile).';
-
-interface SchemaProperty {
-  type?: string;
-  nullable?: boolean;
-  pattern?: string;
-  format?: string;
-  const?: unknown;
-  maxLength?: number;
-  required?: string[];
-  additionalProperties?: boolean;
-  properties?: Record<string, SchemaProperty>;
-  items?: SchemaProperty;
-  $ref?: string;
-}
-
-interface InternalSchemaBundle {
-  version: string;
-  apiSurface: 'internal';
-  unofficial?: boolean;
-  transportPrefix: string;
-  schemas: Record<string, SchemaProperty>;
-}
-
-const schemaBundles: Record<string, InternalSchemaBundle> = {
-  '11.1.61': internalSchema11161 as InternalSchemaBundle,
-};
-
-const schemaHashes: Record<string, string> = {
-  '11.1.61': createHash('sha256')
-    .update(readFileSync(new URL('./internal-schemas-11.1.61.json', import.meta.url)))
-    .digest('hex'),
-};
-
-export interface InternalUserRecord {
-  _id: string;
-  mac: string;
-  site_id?: string | null;
-  name?: string | null;
-  hostname?: string | null;
-  note?: string | null;
-  use_fixedip?: boolean | null;
-  fixed_ip?: string | null;
-  network_id?: string | null;
-  local_dns_record_enabled?: boolean | null;
-  local_dns_record?: string | null;
-  blocked?: boolean | null;
-  [key: string]: unknown;
-}
 
 export interface InternalNetworkRecord {
   _id: string;
@@ -90,73 +41,6 @@ export interface ReservationView {
   local_dns_record?: string;
 }
 
-function validateAgainstSchema(bundle: InternalSchemaBundle, schema: SchemaProperty, value: unknown, path = ''): string[] {
-  if (schema.$ref) {
-    const key = schema.$ref.replace(/^#\/schemas\//, '');
-    const target = bundle.schemas[key];
-    if (!target) return [`${path || '/'}: unknown schema ref ${schema.$ref}`];
-    return validateAgainstSchema(bundle, target, value, path);
-  }
-  if (value === null && schema.nullable === true) {
-    return [];
-  }
-  if (schema.const !== undefined && value !== schema.const) {
-    return [`${path || '/'}: expected ${JSON.stringify(schema.const)}`];
-  }
-  if (schema.type === 'object') {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return [`${path || '/'}: expected object`];
-    const record = value as Record<string, unknown>;
-    const errors: string[] = [];
-    for (const req of schema.required ?? []) {
-      if (!Object.hasOwn(record, req) || record[req] === undefined) {
-        errors.push(`${path}/${req}: required`);
-      }
-    }
-    if (schema.additionalProperties === false && schema.properties) {
-      for (const key of Object.keys(record)) {
-        if (!Object.hasOwn(schema.properties, key)) {
-          errors.push(`${path}/${key}: unknown property`);
-        }
-      }
-    }
-    if (schema.properties) {
-      for (const [key, propSchema] of Object.entries(schema.properties)) {
-        if (Object.hasOwn(record, key) && record[key] !== undefined) {
-          errors.push(...validateAgainstSchema(bundle, propSchema, record[key], `${path}/${key}`));
-        }
-      }
-    }
-    return errors;
-  }
-  if (schema.type === 'array') {
-    if (!Array.isArray(value)) return [`${path || '/'}: expected array`];
-    if (!schema.items) return [];
-    const errors: string[] = [];
-    for (let i = 0; i < value.length; i++) {
-      errors.push(...validateAgainstSchema(bundle, schema.items, value[i], `${path}/${i}`));
-    }
-    return errors;
-  }
-  if (schema.type === 'string') {
-    if (typeof value !== 'string') return [`${path || '/'}: expected string`];
-    if (schema.pattern && !new RegExp(schema.pattern).test(value)) {
-      return [`${path || '/'}: does not match pattern`];
-    }
-    if (schema.format === 'ipv4' && (isIP(value) !== 4 || value.includes('%'))) {
-      return [`${path || '/'}: expected IPv4 address`];
-    }
-    if (schema.maxLength !== undefined && value.length > schema.maxLength) {
-      return [`${path || '/'}: exceeds maxLength ${schema.maxLength}`];
-    }
-    return [];
-  }
-  if (schema.type === 'boolean') {
-    if (typeof value !== 'boolean') return [`${path || '/'}: expected boolean`];
-    return [];
-  }
-  return [];
-}
-
 function ipv4ToUint32(ip: string): number {
   return ip.split('.').reduce((acc, octet) => ((acc << 8) | Number(octet)) >>> 0, 0);
 }
@@ -170,10 +54,6 @@ function validateIpv4Host(ip: string): void {
   if (value === 0 || value === 0xffffffff || firstOctet === 0 || firstOctet === 127 || firstOctet >= 224) {
     throw new ToolError('INVALID_ARGUMENT', `Invalid IP address "${ip}": reserved, loopback, broadcast, or multicast addresses cannot be assigned as a DHCP fixed IP.`);
   }
-}
-
-function cleanControllerText(value: string, redactor: Redactor, maxLength = 200): string {
-  return String(redactor.payload(value)).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, maxLength);
 }
 
 function validateIpInNetwork(ip: string, network: InternalNetworkRecord, redactor: Redactor): void {
@@ -232,34 +112,6 @@ function validateIpInNetwork(ip: string, network: InternalNetworkRecord, redacto
   }
 }
 
-function getSchemaBundle(version: string): { bundle: InternalSchemaBundle; schemaHash: string } {
-  const bundle = schemaBundles[version];
-  const schemaHash = schemaHashes[version];
-  if (!bundle || !schemaHash || !internalVersions.includes(version as typeof internalVersions[number])) {
-    throw new ToolError('UNVERIFIED_API_VERSION',
-      `Internal API operations require a verified, schema-pinned Network application version (${internalVersions.join(', ')}). Observed: ${version}.`);
-  }
-  return { bundle, schemaHash };
-}
-
-function metaMsgDetail(payload: unknown, redactor: Redactor): string {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
-  const meta = (payload as Record<string, unknown>).meta;
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return '';
-  const msg = (meta as Record<string, unknown>).msg;
-  if (typeof msg !== 'string' || !msg.trim()) return '';
-  return ` (controller meta.msg: ${cleanControllerText(msg, redactor, 200)})`;
-}
-
-function validateRestUserResponse(version: string, payload: unknown, redactor: Redactor): InternalUserRecord[] {
-  const { bundle } = getSchemaBundle(version);
-  const errors = validateAgainstSchema(bundle, bundle.schemas.restUserResponse!, payload);
-  if (errors.length > 0) {
-    throw new ToolError('RESPONSE_INVALID', `Internal API response does not match pinned ${version} schema: ${errors[0]}${metaMsgDetail(payload, redactor)}`);
-  }
-  return (payload as { data: InternalUserRecord[] }).data;
-}
-
 function validateRestNetworkConfResponse(version: string, payload: unknown, redactor: Redactor): InternalNetworkRecord[] {
   const { bundle } = getSchemaBundle(version);
   const errors = validateAgainstSchema(bundle, bundle.schemas.restNetworkConfResponse!, payload);
@@ -302,114 +154,9 @@ function stateSnapshot(record: InternalUserRecord | undefined): Record<string, u
   };
 }
 
-function requireInternalEnabled(selected: Selection): void {
-  if (!internalApiEnabled(selected.profile)) {
-    throw new ToolError('INTERNAL_API_DISABLED',
-      `The internal API is an unofficial controller surface and stays off by default. ${internalOptInHelp}`);
-  }
-}
-
-function requireInternalWritePolicy(selected: Selection, grants: string[]): void {
-  requireInternalEnabled(selected);
-  if (!internalWriteAllowed(selected.profile, grants)) {
-    throw new ToolError('WRITE_DENIED',
-      `Internal writes are refused by UNIFI_AXI_READ_ONLY, by internalApi.allowWrites: false or writes.allowWrites: false, by an operations list without ${grants.join(', ')}, or in hosted execution without internalApi.allowWrites: true and an internalApi.operations list.`);
-  }
-}
-
-interface InternalContext {
-  selected: Selection;
-  secret: string;
-  redactor: Redactor;
-  peer: PeerIdentity;
-  api: Awaited<ReturnType<typeof application>>['api'];
-  version: string;
-  bundle: InternalSchemaBundle;
-  schemaHash: string;
-  identity: string;
-}
-
-async function internalContext(profiles: Profiles, explicit: string | undefined, redactor: Redactor): Promise<InternalContext> {
-  const selected = await profiles.select(explicit);
-  requireInternalEnabled(selected);
-  const secret = await profiles.secret(selected.profile, redactor);
-  const peer: PeerIdentity = { leaf: '', address: '' };
-  const { api } = await application(selected.profile, secret, peer);
-  if (api.status !== 'verified' || !api.contract) {
-    throw new ToolError('UNVERIFIED_API_VERSION',
-      `Internal API operations require a verified, schema-pinned Network application version (${internalVersions.join(', ')}). Observed: ${api.applicationVersion}.`);
-  }
-  const { bundle, schemaHash } = getSchemaBundle(api.applicationVersion);
-  const identity = digest({
-    apiSurface: 'internal',
-    config: profiles.path,
-    profile: selected.name,
-    source: selected.source,
-    profileSettings: selected.profile,
-    credentialHash: digest(secret),
-    peer,
-    version: api.applicationVersion,
-    schemaHash,
-  });
-  return { selected, secret, redactor, peer, api, version: api.applicationVersion, bundle, schemaHash, identity };
-}
-
-interface ResolvedSite {
-  id: string;
-  internalReference: string;
-}
-
-async function resolveInternalSite(ctx: InternalContext, explicitSite?: string): Promise<ResolvedSite> {
-  const listing = await sites(ctx.selected.profile, ctx.secret, {}, ctx.version, ctx.peer);
-  const requested = explicitSite ?? ctx.selected.profile.siteId;
-  if (requested !== undefined) {
-    const match = listing.sites.find(site =>
-      site.id.toLowerCase() === requested.toLowerCase() || site.internalReference === requested);
-    if (!match) throw new ToolError('NOT_FOUND', 'Selected site was not found on the controller.');
-    return { id: match.id.toLowerCase(), internalReference: assertSafeSiteReference(match.internalReference) };
-  }
-  if (listing.sites.length === 0) throw new ToolError('SITE_REQUIRED', 'No local sites are available.');
-  if (listing.sites.length > 1) throw new ToolError('SITE_AMBIGUOUS', 'Multiple sites are available. Select one with --site <site-id>.');
-  return { id: listing.sites[0]!.id.toLowerCase(), internalReference: assertSafeSiteReference(listing.sites[0]!.internalReference) };
-}
-
-async function fetchUsers(ctx: InternalContext, siteReference: string): Promise<InternalUserRecord[]> {
-  const payload = await readInternalJson(ctx.selected.profile, ctx.secret, siteReference, '/rest/user', undefined, ctx.peer);
-  return validateRestUserResponse(ctx.version, payload, ctx.redactor);
-}
-
 async function fetchNetworks(ctx: InternalContext, siteReference: string): Promise<InternalNetworkRecord[]> {
   const payload = await readInternalJson(ctx.selected.profile, ctx.secret, siteReference, '/rest/networkconf', undefined, ctx.peer);
   return validateRestNetworkConfResponse(ctx.version, payload, ctx.redactor);
-}
-
-async function fetchUserById(ctx: InternalContext, siteReference: string, userId: string): Promise<InternalUserRecord | undefined> {
-  try {
-    const payload = await readInternalJson(ctx.selected.profile, ctx.secret, siteReference, `/rest/user/${encodeURIComponent(userId)}`, undefined, ctx.peer);
-    const records = validateRestUserResponse(ctx.version, payload, ctx.redactor);
-    const exact = records.find(row => row._id.toLowerCase() === userId.toLowerCase());
-    if (records.length > 0 && !exact) {
-      throw new ToolError('RESPONSE_INVALID', '/data/0/_id: response does not match the requested user.');
-    }
-    return exact;
-  } catch (error) {
-    if (error instanceof UpstreamError && error.upstream.status === 404) return undefined;
-    throw error;
-  }
-}
-
-function normalizeMac(value: string, flagName: string): string {
-  if (!macPattern.test(value)) {
-    throw new ToolError('INVALID_ARGUMENT', `Invalid ${flagName}: expected a colon-separated MAC address (aa:bb:cc:dd:ee:ff).`);
-  }
-  return value.toLowerCase();
-}
-
-function normalizeUserId(value: string): string {
-  if (!objectIdPattern.test(value)) {
-    throw new ToolError('INVALID_ARGUMENT', 'Invalid --user-id: expected a 24-character hexadecimal UniFi user ID.');
-  }
-  return value.toLowerCase();
 }
 
 export async function readInternalOperation(
@@ -418,7 +165,7 @@ export async function readInternalOperation(
   redactor: Redactor,
   operation: InternalOperation,
   values: Record<string, string>,
-  showAll: boolean,
+  switches: ReadonlySet<string>,
 ) {
   const ctx = await internalContext(profiles, explicit, redactor);
   const site = await resolveInternalSite(ctx, values.site);
@@ -430,7 +177,7 @@ export async function readInternalOperation(
       throw new ToolError('INVALID_ARGUMENT', 'Invalid --network-id.');
     }
     const users = await fetchUsers(ctx, site.internalReference);
-    let filtered = showAll ? users : users.filter(user => user.use_fixedip === true);
+    let filtered = switches.has('all') ? users : users.filter(user => user.use_fixedip === true);
     if (macFilter) filtered = filtered.filter(user => user.mac.toLowerCase() === macFilter);
     if (networkFilter) filtered = filtered.filter(user => user.network_id === networkFilter);
     const reservations = filtered.map(toReservationView).sort((a, b) => a.mac.localeCompare(b.mac));
@@ -474,7 +221,14 @@ export async function readInternalOperation(
     };
   }
 
-  throw new ToolError('NOT_IMPLEMENTED', `Unsupported internal read operation: ${operation.id}`);
+  return {
+    apiSurface: 'internal' as const,
+    unofficial: true,
+    api: ctx.api,
+    selectedSite: site.id,
+    siteReference: site.internalReference,
+    ...await readInternalSettings(ctx, operation, site, values, switches),
+  };
 }
 
 interface ParsedSetBody {
@@ -484,20 +238,7 @@ interface ParsedSetBody {
 }
 
 async function readSetBody(bundle: InternalSchemaBundle, filePath: string | undefined): Promise<ParsedSetBody> {
-  if (!filePath) throw new ToolError('INVALID_ARGUMENT', 'client reservation set requires --body-file <path>.');
-  let text: string;
-  try {
-    text = await new PrivateFiles().read(filePath, true);
-  } catch (error) {
-    if (error instanceof ToolError) throw error;
-    throw new ToolError('INVALID_ARGUMENT', 'Unable to read the request body file. Check that the file exists and is readable.');
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new ToolError('INVALID_ARGUMENT', 'Request body file must contain valid JSON.');
-  }
+  const parsed = await readBodyFile('client reservation set', filePath);
   const errors = validateAgainstSchema(bundle, bundle.schemas.setClientReservationRequest!, parsed);
   if (errors.length > 0) {
     throw new ToolError('INVALID_ARGUMENT', `Request body does not match pinned internal schema: ${errors[0]}`);
@@ -509,20 +250,6 @@ async function readSetBody(bundle: InternalSchemaBundle, filePath: string | unde
     fixed_ip: body.fixed_ip,
     network_id: body.network_id,
   };
-}
-
-interface InternalCandidate {
-  operation: InternalOperation;
-  method: 'PUT';
-  subpath: string;
-  fullPath: string;
-  site: ResolvedSite;
-  target: string;
-  wireBody: Record<string, unknown>;
-  projection: Record<string, unknown>;
-  grants: string[];
-  binding: string;
-  existing: InternalUserRecord;
 }
 
 function buildSetRequest(
@@ -548,7 +275,7 @@ function buildSetRequest(
     fixed_ip: input.fixed_ip,
     network_id: input.network_id,
   };
-  const fullPath = `/proxy/network/api/s/${encodeURIComponent(site.internalReference)}${subpath}`;
+  const fullPath = internalPath(site.internalReference, 'v1', subpath);
   const binding = digest({
     apiSurface: 'internal',
     identity: ctx.identity,
@@ -560,7 +287,7 @@ function buildSetRequest(
     body: wireBody,
     grants,
   });
-  return { method, subpath, fullPath, wireBody, projection, grants, binding };
+  return { method, surface: 'v1' as const, subpath, body: wireBody, projection, grants, binding };
 }
 
 function buildClearRequest(
@@ -582,7 +309,7 @@ function buildClearRequest(
     mac,
     use_fixedip: false,
   };
-  const fullPath = `/proxy/network/api/s/${encodeURIComponent(site.internalReference)}${subpath}`;
+  const fullPath = internalPath(site.internalReference, 'v1', subpath);
   const binding = digest({
     apiSurface: 'internal',
     identity: ctx.identity,
@@ -594,16 +321,15 @@ function buildClearRequest(
     body: wireBody,
     grants,
   });
-  return { method, subpath, fullPath, wireBody, projection, grants, binding };
+  return { method, surface: 'v1' as const, subpath, body: wireBody, projection, grants, binding };
 }
 
-async function buildInternalCandidate(
+async function prepareReservation(
   ctx: InternalContext,
   operation: InternalOperation,
+  site: ResolvedSite,
   values: Record<string, string>,
-): Promise<InternalCandidate> {
-  const site = await resolveInternalSite(ctx, values.site);
-
+): Promise<InternalChange> {
   if (operation.id === 'INT-003') {
     const input = await readSetBody(ctx.bundle, values['body-file']);
     const users = await fetchUsers(ctx, site.internalReference);
@@ -627,13 +353,7 @@ async function buildInternalCandidate(
         `Address ${input.fixed_ip} is already reserved for another client (${conflict.mac.toLowerCase()}).`);
     }
     const target = existing._id.toLowerCase();
-    return {
-      operation,
-      site,
-      target,
-      existing,
-      ...buildSetRequest(ctx, operation, site, input, target),
-    };
+    return { site, target, state: stateSnapshot(existing), noop: false, ...buildSetRequest(ctx, operation, site, input, target) };
   }
 
   if (operation.id === 'INT-004') {
@@ -657,10 +377,10 @@ async function buildInternalCandidate(
     }
     const target = existing._id.toLowerCase();
     return {
-      operation,
       site,
       target,
-      existing,
+      state: stateSnapshot(existing),
+      noop: existing.use_fixedip !== true,
       ...buildClearRequest(ctx, operation, site, target, existing.mac.toLowerCase()),
     };
   }
@@ -668,17 +388,14 @@ async function buildInternalCandidate(
   throw new ToolError('NOT_IMPLEMENTED', `Unsupported internal write operation: ${operation.id}`);
 }
 
-async function matchesPreviousRequest(
+async function matchesReservation(
   ctx: InternalContext,
   operation: InternalOperation,
+  site: ResolvedSite,
   values: Record<string, string>,
   previous: Intent,
 ): Promise<boolean> {
-  if (previous.operation !== operation.id || previous.confirmation !== values.confirm || previous.identity !== ctx.identity || !previous.target) {
-    return false;
-  }
-  const site = await resolveInternalSite(ctx, values.site);
-  if (site.id !== previous.site) return false;
+  if (!previous.target) return false;
 
   if (operation.id === 'INT-003') {
     const input = await readSetBody(ctx.bundle, values['body-file']);
@@ -706,6 +423,45 @@ async function matchesPreviousRequest(
   return false;
 }
 
+function acknowledgeReservation(ctx: InternalContext, _operation: InternalOperation, response: unknown, record: Intent): string {
+  const returned = validateRestUserResponse(ctx.version, response, ctx.redactor)[0];
+  if (!returned) {
+    throw new ToolError('RESPONSE_INVALID', 'Internal mutation acknowledgement returned no user record.');
+  }
+  if (returned._id.toLowerCase() !== record.target) {
+    throw new ToolError('RESPONSE_INVALID', 'Internal mutation acknowledgement does not match the selected user.');
+  }
+  return record.target;
+}
+
+function readBackProjection(record: InternalUserRecord, bodyKeys: string[]): Record<string, unknown> {
+  const normalized: Record<string, unknown> = {
+    mac: record.mac.toLowerCase(),
+    use_fixedip: record.use_fixedip === true,
+    fixed_ip: typeof record.fixed_ip === 'string' ? record.fixed_ip : '',
+    network_id: typeof record.network_id === 'string' ? record.network_id : '',
+  };
+  return Object.fromEntries(bodyKeys.map(key => [key, normalized[key]]));
+}
+
+async function verifyReservation(ctx: InternalContext, siteReference: string, record: Intent): Promise<boolean> {
+  const current = await fetchUserById(ctx, siteReference, record.target!);
+  if (!current) return false;
+  if (record.operation === 'INT-004') return current.use_fixedip !== true;
+  return digest(readBackProjection(current, record.bodyKeys)) === record.bodyHash;
+}
+
+const reservationKind: ChangeKind = {
+  prepare: prepareReservation,
+  matches: matchesReservation,
+  acknowledge: acknowledgeReservation,
+  verify: verifyReservation,
+};
+
+function changeKind(operationId: string): ChangeKind {
+  return operationId === 'INT-003' || operationId === 'INT-004' ? reservationKind : internalSettingsKind;
+}
+
 function internalReceipt(record: Intent, requestId: string) {
   const { rejection, ...rest } = record;
   delete rest.ackDigest;
@@ -724,33 +480,10 @@ function internalReceipt(record: Intent, requestId: string) {
   };
 }
 
-function readBackProjection(record: InternalUserRecord, bodyKeys: string[]): Record<string, unknown> {
-  const normalized: Record<string, unknown> = {
-    mac: record.mac.toLowerCase(),
-    use_fixedip: record.use_fixedip === true,
-    fixed_ip: typeof record.fixed_ip === 'string' ? record.fixed_ip : '',
-    network_id: typeof record.network_id === 'string' ? record.network_id : '',
-  };
-  return Object.fromEntries(bodyKeys.map(key => [key, normalized[key]]));
-}
-
 async function verifyInternalRecord(ctx: InternalContext, record: Intent): Promise<Intent['outcome']> {
-  if (record.outcome === 'rejected' || record.outcome === 'no-op') return record.outcome;
-  if (!record.target) return record.outcome;
+  if ((record.outcome !== 'accepted' && record.outcome !== 'verified') || !record.target) return record.outcome;
   const site = await resolveInternalSite(ctx, record.site);
-  const current = await fetchUserById(ctx, site.internalReference, record.target);
-  if (!current) return record.outcome;
-  if (record.operation === 'INT-004') {
-    const cleared = current.use_fixedip !== true;
-    return cleared && ['accepted', 'verified', 'no-op'].includes(record.outcome) ? 'verified' : record.outcome;
-  }
-  if (record.operation === 'INT-003') {
-    const actualHash = digest(readBackProjection(current, record.bodyKeys));
-    if (actualHash === record.bodyHash && ['accepted', 'verified'].includes(record.outcome)) {
-      return 'verified';
-    }
-  }
-  return record.outcome;
+  return await changeKind(record.operation).verify(ctx, site.internalReference, record) ? 'verified' : record.outcome;
 }
 
 export async function writeInternalOperation(
@@ -769,21 +502,22 @@ export async function writeInternalOperation(
     }
   }
 
+  const kind = changeKind(operation.id);
   const ctx = await internalContext(profiles, explicit, redactor);
   if (execute) requireInternalWritePolicy(ctx.selected, [operation.operationName]);
   const journal = execute ? new WriteJournal(profiles.path, ctx.selected.name, values['request-id']!) : undefined;
   const previous = await journal?.read();
   if (previous) {
-    const matches = await matchesPreviousRequest(ctx, operation, values, previous);
-    if (!matches) {
+    const sameOwner = previous.operation === operation.id && previous.confirmation === values.confirm && previous.identity === ctx.identity;
+    const site = sameOwner ? await resolveInternalSite(ctx, values.site) : undefined;
+    if (!site || site.id !== previous.site || !await kind.matches(ctx, operation, site, values, previous)) {
       throw new ToolError('WRITE_BINDING_MISMATCH', 'Request ID is bound to another request or identity.');
     }
     return inspectInternalWrite(profiles, explicit, redactor, values['request-id']!, true);
   }
 
-  const candidate = await buildInternalCandidate(ctx, operation, values);
-  const state = stateSnapshot(candidate.existing);
-  const confirmation = digest({ binding: candidate.binding, state });
+  const candidate = await kind.prepare(ctx, operation, await resolveInternalSite(ctx, values.site), values);
+  const confirmation = digest({ binding: candidate.binding, state: candidate.state });
 
   if (!execute) {
     return {
@@ -796,12 +530,13 @@ export async function writeInternalOperation(
         grants: candidate.grants,
         method: candidate.method,
         origin: ctx.selected.profile.origin,
-        path: candidate.fullPath,
+        path: internalPath(candidate.site.internalReference, candidate.surface, candidate.subpath),
         site: candidate.site.id,
         siteReference: candidate.site.internalReference,
-        targets: [candidate.target],
-        body: candidate.wireBody,
-        currentState: state,
+        targets: candidate.target === null ? [] : [candidate.target],
+        body: candidate.body ?? null,
+        currentState: candidate.state,
+        ...(candidate.noop ? { noChange: true } : {}),
         confirmation,
         identity: ctx.identity,
         applicationVersion: ctx.api.applicationVersion,
@@ -818,15 +553,16 @@ export async function writeInternalOperation(
     binding: candidate.binding,
     identity: ctx.identity,
     confirmation,
-    operation: operation.id as Intent['operation'],
+    operation: operation.id,
     site: candidate.site.id,
     target: candidate.target,
     bodyHash: digest(candidate.projection),
     bodyKeys: Object.keys(candidate.projection).sort(),
+    ...(candidate.switchPort ? { switchPort: candidate.switchPort } : {}),
   });
 
   try {
-    if (operation.id === 'INT-004' && candidate.existing.use_fixedip !== true) {
+    if (candidate.noop) {
       record.outcome = 'no-op';
       await journal!.save(record);
       return internalReceipt(record, values['request-id']!);
@@ -834,10 +570,9 @@ export async function writeInternalOperation(
 
     const beforeSend = async () => {
       const fresh = await internalContext(profiles, explicit, redactor);
-      const updated = await buildInternalCandidate(fresh, operation, values);
+      const updated = await kind.prepare(fresh, operation, await resolveInternalSite(fresh, values.site), values);
       requireInternalWritePolicy(fresh.selected, updated.grants);
-      const freshState = stateSnapshot(updated.existing);
-      if (digest({ binding: updated.binding, state: freshState }) !== confirmation) {
+      if (digest({ binding: updated.binding, state: updated.state }) !== confirmation) {
         throw new ToolError('WRITE_DRIFT', 'Selected identity, input or state changed before dispatch.');
       }
       record.outcome = 'unknown';
@@ -851,23 +586,17 @@ export async function writeInternalOperation(
       candidate.subpath,
       {
         method: candidate.method,
-        body: JSON.stringify(candidate.wireBody),
-        status: 200,
+        body: candidate.body === undefined ? undefined : JSON.stringify(candidate.body),
+        // The v2 surface answers 201 or 204 and may send no body.
+        status: candidate.surface === 'v2' ? [200, 201, 204] : 200,
+        allowEmpty: candidate.surface === 'v2',
         peer: ctx.peer,
         beforeSend,
       },
+      candidate.surface,
     );
 
-    const rows = validateRestUserResponse(ctx.version, response, ctx.redactor);
-    const returned = rows[0];
-    if (!returned) {
-      throw new ToolError('RESPONSE_INVALID', 'Internal mutation acknowledgement returned no user record.');
-    }
-    const returnedId = returned._id.toLowerCase();
-    if (returnedId !== record.target) {
-      throw new ToolError('RESPONSE_INVALID', 'Internal mutation acknowledgement does not match the selected user.');
-    }
-
+    record.target = kind.acknowledge(ctx, operation, response, record);
     record.outcome = 'accepted';
     await journal!.save(record);
     record.outcome = await verifyInternalRecord(ctx, record);

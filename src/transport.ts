@@ -10,8 +10,9 @@ export interface PeerIdentity { leaf: string; address: string }
 interface Mutation {
   method: string;
   body: string | undefined;
-  status: number;
+  status: number | number[];
   bodyless?: boolean;
+  allowEmpty?: boolean;
   peer: PeerIdentity;
   beforeSend: () => Promise<void>;
 }
@@ -83,10 +84,19 @@ export function assertSafeSiteReference(siteReference: string): string {
   return siteReference;
 }
 
-export async function readInternalJson(profile: Profile, keyValue: string, siteReference: string, subpath: string, budget = readBudget(), peer?: PeerIdentity): Promise<unknown> {
-  const safeSite = assertSafeSiteReference(siteReference);
-  const normalized = subpath.startsWith('/') ? subpath : `/${subpath}`;
-  return readWithPrefix(profile, keyValue, `/proxy/network/api/s/${encodeURIComponent(safeSite)}`, normalized, budget, peer);
+export type InternalSurface = 'v1' | 'v2';
+
+function internalPrefix(siteReference: string, surface: InternalSurface): string {
+  const safeSite = encodeURIComponent(assertSafeSiteReference(siteReference));
+  return surface === 'v2' ? `/proxy/network/v2/api/site/${safeSite}` : `/proxy/network/api/s/${safeSite}`;
+}
+
+export function internalPath(siteReference: string, surface: InternalSurface, subpath: string): string {
+  return `${internalPrefix(siteReference, surface)}${subpath.startsWith('/') ? subpath : `/${subpath}`}`;
+}
+
+export async function readInternalJson(profile: Profile, keyValue: string, siteReference: string, subpath: string, budget = readBudget(), peer?: PeerIdentity, surface: InternalSurface = 'v1'): Promise<unknown> {
+  return readWithPrefix(profile, keyValue, internalPrefix(siteReference, surface), subpath.startsWith('/') ? subpath : `/${subpath}`, budget, peer);
 }
 
 async function readWithPrefix(profile: Profile, keyValue: string, prefix: string, path: string, budget: ReadBudget, peer?: PeerIdentity): Promise<unknown> {
@@ -124,10 +134,8 @@ export async function sendMutation(profile: Profile, apiKey: string, path: strin
   return requestJson(profile, apiKey, `/proxy/network/integration${path}`, Date.now() + 10_000, readBudget(), false, undefined, mutation);
 }
 
-export async function sendInternalMutation(profile: Profile, keyValue: string, siteReference: string, subpath: string, mutation: Mutation): Promise<unknown> {
-  const safeSite = assertSafeSiteReference(siteReference);
-  const normalized = subpath.startsWith('/') ? subpath : `/${subpath}`;
-  return requestJson(profile, keyValue, `/proxy/network/api/s/${encodeURIComponent(safeSite)}${normalized}`, Date.now() + 10_000, readBudget(), false, undefined, mutation);
+export async function sendInternalMutation(profile: Profile, keyValue: string, siteReference: string, subpath: string, mutation: Mutation, surface: InternalSurface = 'v1'): Promise<unknown> {
+  return requestJson(profile, keyValue, internalPath(siteReference, surface, subpath), Date.now() + 10_000, readBudget(), false, undefined, mutation);
 }
 
 async function requestJson(profile: Profile, apiKey: string, path: string, expires: number, budget: ReadBudget, retry: boolean,
@@ -183,7 +191,7 @@ async function requestJson(profile: Profile, apiKey: string, path: string, expir
           ...(mutation?.body !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(mutation.body) } : {}) },
       }, response => {
         const status = response.statusCode ?? 0;
-        const failed = status !== (mutation?.status ?? 200);
+        const failed = ![mutation?.status ?? 200].flat().includes(status);
         if (failed) {
           failedStatus = status;
           const after = response.headers['retry-after'];
@@ -206,7 +214,7 @@ async function requestJson(profile: Profile, apiKey: string, path: string, expir
         response.once('error', failedRead);
         response.once('end', () => {
           if (failed) { reject(vendorFailure(status, Buffer.concat(chunks).toString('utf8'), apiKey, mutation, earlierSecrets(profile))); return; }
-          if (mutation?.bodyless || (mutation && mutation.body === undefined && size === 0)) { resolve(null); return; }
+          if (mutation?.bodyless || (mutation && (mutation.body === undefined || mutation.allowEmpty) && size === 0)) { resolve(null); return; }
           try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new ToolError('RESPONSE_INVALID', 'API response is not JSON.')); }
         });
       });

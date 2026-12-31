@@ -58,7 +58,8 @@ const ledger = JSON.parse(
 test('UI coverage ledger schema and required Network 11.1 areas are complete', () => {
   assert.equal(ledger.schemaVersion, 1);
   assert.equal(ledger.targetNetworkVersion, '11.1.61');
-  assert.equal(ledger.scopeDecision.date, '2026-12-25');
+  assert.equal(ledger.scopeDecision.date, '2026-12-31');
+  assert.match(ledger.scopeDecision.summary, /ec6c0feb-99a0-4744-bfe6-7dab88ba7587.*"Add all fifteen"/);
   assert.ok(ledger.scopeDecision.summary.length > 0, 'Scope decision summary must be recorded');
   assert.deepEqual(ledger.scopeDecision.supportedInternalVersions, [...internalVersions], 'Pinned internal versions in ledger must match internalCatalogue');
   assert.deepEqual([...ledger.areas].sort(), [...REQUIRED_AREAS].sort(), 'Ledger must enumerate all 14 UniFi Network 11.1 UI setting areas');
@@ -123,8 +124,19 @@ test('UI coverage ledger has zero drift against opt-in internal API commands', (
     assert.ok(op, `Internal ledger command missing from internalCatalogue: ${entry.command}`);
     assert.equal(entry.operationId, op.id, `Internal operation ID mismatch for ${entry.command}`);
     assert.equal(entry.status, op.status, `Status drift for internal command ${entry.command}`);
-    assert.ok(entry.internalEndpoint?.startsWith('/proxy/network/api/s/{site}/'), `Internal entry ${entry.id} must record its internal endpoint`);
+    assert.equal(entry.internalEndpoint, op.path, `Internal entry ${entry.id} must record its internal endpoint`);
     assert.ok(ledger.scopeDecision.allowedInternalAreas.includes(entry.area), `Internal entry ${entry.id} exceeds allowed scope decision area: ${entry.area}`);
     assert.ok(ledger.scopeDecision.allowedInternalOperations.includes(entry.operationId!), `Internal entry ${entry.id} exceeds allowed scope decision operations: ${entry.operationId}`);
+  }
+});
+
+test('UI coverage ledger records the stage 1 items as built and leaves the stage 2 items planned', () => {
+  const byId = new Map(ledger.entries.map(entry => [entry.id, entry]));
+  for (const id of ['UI-008', 'UI-073', 'UI-074', 'UI-075', 'UI-076', 'UI-077']) {
+    assert.equal(byId.get(id)?.status, 'implemented', id);
+    assert.equal(byId.get(id)?.surface, 'internal', id);
+  }
+  for (const id of ['UI-015', 'UI-021', 'UI-086', 'UI-087', 'UI-092', 'UI-093', 'UI-094', 'UI-097', 'UI-098']) {
+    assert.equal(byId.get(id)?.status, 'planned', id);
   }
 });

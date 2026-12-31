@@ -152,9 +152,15 @@ try {
   const official = discovery.commands.filter(entry => entry.apiSurface === 'official');
   assert.equal(official.length, expected.length);
   assert.deepEqual(official, expected.map(({ id, command, effect, versions }) => ({ id, command, effect, status: expectedStatus(command), versions, apiSurface: 'official' })));
+  const records = group => ['list', 'show', 'create', 'update', 'delete']
+    .map((action, index) => [`${group} ${action}`, index < 2 ? 'read' : 'write', 'internal']);
   assert.deepEqual(discovery.commands.filter(entry => entry.apiSurface !== 'official').map(({ command, effect, apiSurface }) => [command, effect, apiSurface]), [
     ['client reservation list', 'read', 'internal'], ['client reservation show', 'read', 'internal'],
     ['client reservation set', 'write', 'internal'], ['client reservation clear', 'write', 'internal'],
+    ['client block', 'write', 'internal'], ['client unblock', 'write', 'internal'], ['client reconnect', 'write', 'internal'],
+    ['client metadata list', 'read', 'internal'], ['client metadata show', 'read', 'internal'], ['client metadata set', 'write', 'internal'],
+    ['switch port list', 'read', 'internal'], ['switch port set', 'write', 'internal'], ['switch port reset', 'write', 'internal'],
+    ...['switch port-profile', 'route static', 'route traffic', 'port-forward', 'nat'].flatMap(records),
   ]);
   assert.equal(discovery.count, discovery.commands.length);
   const top = decode(cli(['--help']));

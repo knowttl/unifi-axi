@@ -255,6 +255,18 @@ test('new record groups are created, read, updated and deleted once each without
   }
 });
 
+test('an access point group holding an entry that is not a MAC can still be compared and changed', async t => {
+  const fx = await createController(t);
+  const group = fx.records.get('/apgroups')![0]!;
+  group.device_macs = [null, 'AA:BB:CC:00:00:20'];
+  const create = ['ap-group', 'create', ...fx.body(examples.records['/apgroups'].create)];
+  assert.equal(outcome(await fx.apply(create, 'req-create')), 'verified');
+  const update = ['ap-group', 'update', '--id', String(group._id), ...fx.body({ name: 'First floor' })];
+  assert.equal(outcome(await fx.apply(update, 'req-update')), 'verified');
+  assert.deepEqual(fx.records.get('/apgroups')![0]!.device_macs, [null, 'AA:BB:CC:00:00:20']);
+  assert.equal(outcome(await fx.apply(update, 'req-same')), 'no-op');
+});
+
 test('a WAN change keeps the stored password and reaches no other kind of network', async t => {
   const fx = await createController(t);
   assert.equal((await fx.run(['wan', 'config', 'list'])).count, 1);

@@ -144,10 +144,11 @@ export function validateAgainstSchema(bundle: InternalSchemaBundle, schema: Sche
       return [`${path || '/'}: does not match pattern`];
     }
     if (schema.format !== undefined) {
-      const subject = schema.negatable ? value.replace(/^!/, '') : value;
       const format = stringFormats[schema.format];
-      if (!schema.allow?.includes(subject) && !format?.accepts(subject)) {
-        return [`${path || '/'}: expected ${format?.expected ?? `a known format, not ${schema.format}`}`];
+      if (!format) return [`${path || '/'}: expected a known format, not ${schema.format}`];
+      const subject = schema.negatable ? value.replace(/^!/, '') : value;
+      if (!schema.allow?.includes(subject) && !format.accepts(subject)) {
+        return [`${path || '/'}: expected ${format.expected}`];
       }
     }
     if (schema.maxLength !== undefined && value.length > schema.maxLength) {

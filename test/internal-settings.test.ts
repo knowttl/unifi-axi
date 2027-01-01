@@ -483,12 +483,28 @@ test('port forward and NAT addresses refuse out of range octets', async t => {
   assert.equal(fx.mutations.length, 0);
 });
 
-test('default filling leaves a list entry that is not an object as stored', async () => {
-  const { completeRecord } = await import('../dist/internal-settings.js');
-  const stored = [null, 'legacy', []];
-  const route = completeRecord('traffic-route', { domains: stored, ip_addresses: [null, { ip_or_subnet: '203.0.113.7' }] });
-  assert.deepEqual(route.domains, stored);
-  assert.deepEqual(route.ip_addresses, [null, { ports: [], port_ranges: [], ip_or_subnet: '203.0.113.7' }]);
-  assert.deepEqual(completeRecord('ap-group', { device_macs: [null, 'AA:BB:CC:00:00:20'] }).device_macs, [null, 'aa:bb:cc:00:00:20']);
-  assert.equal(completeRecord('nat', { source_filter: 'legacy' }).source_filter, 'legacy');
+test('static route next hops refuse zone-qualified IPv6', async t => {
+  const fx = await createController(t);
+  const route = (nexthop: string) => ['route', 'static', 'create', ...fx.body({ ...examples.records['/rest/routing'].create, 'static-route_nexthop': nexthop })];
+  assert.equal(errorCode(await fx.run(route('fe80::1%eth0'), 1)), 'INVALID_ARGUMENT');
+  await fx.preview(route('fe80::1'));
+  assert.equal(fx.mutations.length, 0);
+});
+
+test('stored values that are not objects survive default filling on create and update', async t => {
+  const fx = await createController(t);
+  const traffic = fx.records.get('/trafficroutes')![0]!;
+  traffic.domains = [null, 'legacy', []];
+  traffic.ip_addresses = [null];
+  const nat = fx.records.get('/nat')![0]!;
+  nat.source_filter = 'legacy';
+  for (const [words, path] of [[['route', 'traffic'], '/trafficroutes'], [['nat'], '/nat']] as const) {
+    const create = [...words, 'create', ...fx.body(examples.records[path].create)];
+    assert.equal(outcome(await fx.apply(create, `req-create-${words[0]}`)), 'verified', path);
+    const held = structuredClone(fx.records.get(path)![0]!);
+    const update = [...words, 'update', '--id', String(held._id), ...fx.body({ enabled: false })];
+    assert.equal(outcome(await fx.apply(update, `req-update-${words[0]}`)), 'verified', path);
+    assert.deepEqual(fx.records.get(path)![0], { ...held, enabled: false }, path);
+    assert.equal(outcome(await fx.apply(update, `req-same-${words[0]}`)), 'no-op', path);
+  }
 });

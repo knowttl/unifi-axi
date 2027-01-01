@@ -1,4 +1,3 @@
-import { isIP } from 'node:net';
 import { internalCatalogue, type InternalOperation } from './internal-catalogue.js';
 import {
   cidrFamily, fetchUserById, fetchUsers, hideSecrets, ipFamily, normalizeMac, validateRestUserResponse,
@@ -65,7 +64,7 @@ const selectorsByTarget: Record<string, string[]> = {
 function checkStaticRoute(route: Row, report: Report): void {
   if (!cidrFamily(String(route['static-route_network'] ?? ''))) report(['static-route_network'], 'static-route_network must be a CIDR subnet.');
   const type = route['static-route_type'];
-  if (type === 'nexthop-route' && !isIP(String(route['static-route_nexthop'] ?? ''))) {
+  if (type === 'nexthop-route' && !ipFamily(String(route['static-route_nexthop'] ?? ''))) {
     report(['static-route_type', 'static-route_nexthop'], 'nexthop-route needs a static-route_nexthop IP address.');
   }
   if (type === 'interface-route' && !route['static-route_interface']) {
@@ -229,8 +228,6 @@ const resources: Record<string, Resource> = {
     defaults: {}, normalize: unchanged, check: () => {},
   },
 };
-
-export const completeRecord = (name: string, record: Row): Row => complete(resources[name]!, record);
 
 // A stored record as it compares with a request, with the defaults the controller left out filled in.
 const complete = (resource: Resource, record: Row): Row =>

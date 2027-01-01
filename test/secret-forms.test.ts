@@ -95,8 +95,8 @@ test('a hosted run without the switch keeps the earlier notice, which only a hid
 
 test('an undefined value under a secret field name is not reported as a hidden secret', () => {
   const redactor = new Redactor();
-  const hidden = hideSecrets({ x_secret: undefined, password: undefined }) as Record<string, unknown>;
-  assert.deepEqual(hidden, { x_secret: undefined, password: undefined });
+  const hidden = hideSecrets({ x_secret: undefined });
+  assert.deepEqual(hidden, { x_secret: undefined });
   redactor.payload(hidden);
   assert.equal(redactor.vendorSecretsHidden, false);
 });

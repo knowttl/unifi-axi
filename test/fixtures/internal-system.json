@@ -1,0 +1,69 @@
+{
+  "note": "Synthetic examples of the unofficial controller records, hand-made from the public sources listed in src/internal-system-schemas-11.1.61.json. No controller was contacted.",
+  "records": {
+    "/apgroups": {
+      "command": "ap-group",
+      "existing": { "_id": "660100000000000000000001", "name": "Upstairs", "device_macs": ["aa:bb:cc:00:00:20"], "vendor_field": "kept" },
+      "builtIn": { "_id": "660100000000000000000002", "name": "All APs", "attr_no_edit": true, "attr_no_delete": true, "device_macs": [] },
+      "create": { "name": "Garden", "device_macs": ["AA:BB:CC:00:00:20"] },
+      "update": { "name": "First floor" }
+    },
+    "/rest/dhcpoption": {
+      "command": "dhcp-option",
+      "existing": { "_id": "660200000000000000000001", "name": "boot-server", "code": "150", "type": "ipaddress", "vendor_field": "kept" },
+      "create": { "name": "routes", "code": "121", "type": "hexarray" },
+      "update": { "name": "tftp-server" }
+    },
+    "/rest/radiusprofile": {
+      "command": "radius config",
+      "existing": { "_id": "660300000000000000000001", "name": "Office", "auth_servers": [{ "ip": "192.168.10.5", "port": 1812, "x_secret": "synthetic-radius-old" }], "vendor_field": "kept" },
+      "builtIn": { "_id": "660300000000000000000002", "name": "Default", "attr_no_edit": true, "attr_no_delete": true, "use_usg_auth_server": true },
+      "create": { "name": "Lab", "auth_servers": [{ "ip": "192.168.10.6", "port": 1812, "x_secret": "synthetic-radius-new" }] },
+      "update": { "vlan_enabled": true }
+    },
+    "/rest/account": {
+      "command": "radius user",
+      "existing": { "_id": "660400000000000000000001", "name": "example-user", "x_password": "synthetic-login-old", "vlan": 20, "vendor_field": "kept" },
+      "create": { "name": "second-user", "x_password": "synthetic-login-new" },
+      "update": { "vlan": 30 }
+    }
+  },
+  "networks": [
+    { "_id": "660500000000000000000001", "name": "Home", "purpose": "corporate", "ip_subnet": "192.168.10.1/24", "dhcpd_enabled": true, "vendor_field": "kept" },
+    { "_id": "660500000000000000000002", "name": "Primary internet", "purpose": "wan", "wan_type": "pppoe", "wan_username": "example-line", "x_wan_password": "synthetic-line-old", "wan_load_balance_type": "failover-only", "wan_failover_priority": 1, "vendor_field": "kept" },
+    { "_id": "660500000000000000000003", "name": "Roaming", "purpose": "remote-user-vpn", "vpn_type": "wireguard-server", "ip_subnet": "192.168.90.1/24", "local_port": 51820, "x_wireguard_private_key": "synthetic-tunnel-key", "vendor_field": "kept" }
+  ],
+  "devices": [
+    {
+      "_id": "660600000000000000000001",
+      "mac": "aa:bb:cc:00:00:20",
+      "name": "Hall AP",
+      "model": "EXAMPLE",
+      "type": "uap",
+      "state": 1,
+      "version": "1.0.0",
+      "upgradable": true,
+      "upgrade_to_firmware": "1.1.0",
+      "x_authkey": "synthetic-device-secret",
+      "led_override": "default",
+      "radio_table": [
+        { "radio": "ng", "name": "wifi0", "channel": 6, "ht": "20", "tx_power_mode": "auto", "vendor_field": "kept" },
+        { "radio": "na", "name": "wifi1", "channel": "36", "ht": 80, "tx_power_mode": "auto" }
+      ]
+    }
+  ],
+  "settings": {
+    "ips": { "_id": "660700000000000000000001", "key": "ips", "ips_mode": "disabled", "ad_blocking_enabled": false, "vendor_field": "kept" },
+    "usg": { "_id": "660700000000000000000002", "key": "usg", "geo_ip_filtering_enabled": false, "upnp_enabled": false },
+    "super_mgmt": { "_id": "660700000000000000000003", "key": "super_mgmt", "autobackup_enabled": false, "x_ssh_password": "synthetic-ssh-value" },
+    "rsyslogd": { "_id": "660700000000000000000004", "key": "rsyslogd", "enabled": false },
+    "mgmt": { "_id": "660700000000000000000005", "key": "mgmt", "alert_enabled": true, "x_ssh_password": "synthetic-ssh-value" }
+  },
+  "backups": [
+    { "filename": "autobackup_11.1.61_example.unf", "datetime": "2026-01-01T00:00:00Z", "size": 1024, "version": "11.1.61" }
+  ],
+  "admins": [
+    { "_id": "660800000000000000000001", "name": "helper", "email": "helper@example.com", "role": "admin", "permissions": ["API_DEVICE_ADOPT"] },
+    { "_id": "660800000000000000000002", "name": "owner", "email": "owner@example.com", "role": "admin", "is_super": true }
+  ]
+}

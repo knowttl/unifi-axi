@@ -161,6 +161,20 @@ try {
     ['client metadata list', 'read', 'internal'], ['client metadata show', 'read', 'internal'], ['client metadata set', 'write', 'internal'],
     ['switch port list', 'read', 'internal'], ['switch port set', 'write', 'internal'], ['switch port reset', 'write', 'internal'],
     ...['switch port-profile', 'route static', 'route traffic', 'port-forward', 'nat'].flatMap(records),
+    ...['ap-group', 'dhcp-option'].flatMap(records),
+    ['network dhcp-option list', 'read', 'internal'], ['network dhcp-option set', 'write', 'internal'], ['network dhcp-option clear', 'write', 'internal'],
+    ['device radio list', 'read', 'internal'], ['device radio set', 'write', 'internal'],
+    ['device config show', 'read', 'internal'], ['device config set', 'write', 'internal'],
+    ['device firmware list', 'read', 'internal'], ['device firmware upgrade', 'write', 'internal'],
+    ...records('wan config').filter(([command]) => /(list|show|update)$/.test(command)),
+    ...['vpn config', 'radius config', 'radius user'].flatMap(records),
+    ['threat show', 'read', 'internal'], ['threat set', 'write', 'internal'],
+    ['country-block show', 'read', 'internal'], ['country-block set', 'write', 'internal'],
+    ['backup list', 'read', 'internal'], ['backup create', 'write', 'internal'], ['backup delete', 'write', 'internal'],
+    ['backup restore', 'write', 'internal'], ['backup schedule show', 'read', 'internal'], ['backup schedule set', 'write', 'internal'],
+    ['admin role list', 'read', 'internal'], ['admin role set', 'write', 'internal'], ['admin role revoke', 'write', 'internal'],
+    ['alerts show', 'read', 'internal'], ['alerts set', 'write', 'internal'],
+    ['syslog show', 'read', 'internal'], ['syslog set', 'write', 'internal'],
   ]);
   assert.equal(discovery.count, discovery.commands.length);
   const top = decode(cli(['--help']));

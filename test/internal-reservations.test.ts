@@ -287,7 +287,7 @@ test('official-only mode refuses internal commands with opt-in guidance before a
 
   // Discovery labels every official and internal operation with its effect and unofficial flag.
   const discovery = await fx.runCli(['commands'], 0);
-  assert.equal(discovery.count, 117);
+  assert.equal(discovery.count, 171);
   const rows = discovery.commands as Row[];
   assert.equal(rows.filter(entry => entry.apiSurface === 'official').length, 79);
   assert.deepEqual(rows.filter(entry => String(entry.command).startsWith('client reservation ')).map(({ id, command, effect, versions, unofficial }) => [id, command, effect, versions, unofficial]), [

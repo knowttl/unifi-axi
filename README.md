@@ -264,8 +264,8 @@ Keep all certificate verification enabled, then check the profile with `unifi-ax
 
 **Scope decision (2026-12-31):** On 2026-12-25 the owner permitted UniFi's unofficial internal controller API for DHCP fixed IP reservations only.
 The owner then answered question `ec6c0feb-99a0-4744-bfe6-7dab88ba7587` with "Add all fifteen", which widens that decision to the fifteen settings the ledger marked as planned.
-This release covers reservations, client block, reconnect and alias, switch ports and port profiles, static and traffic routes, port forwarding and NAT (ledger items UI-008 and UI-073 to UI-077).
-The other nine stay planned.
+All fifteen are built.
+The parts of them that are not covered are listed in the ledger as `unmapped`: WireGuard client peers, upgrade-all, custom firmware URLs and automatic upgrades, admin invitation, and the alert email server.
 
 Official-only mode is the default.
 Settings absent from Ubiquiti's official Integration API are isolated behind an opt-in, unofficial internal API adapter:
@@ -273,7 +273,10 @@ Settings absent from Ubiquiti's official Integration API are isolated behind an 
 - Disabled by default (`INTERNAL_API_DISABLED` before any network call), because it is an unofficial controller surface.
   This opt-in chooses the surface and is not a permission limit.
   Enable it per profile with `"internalApi": { "enabled": true }` (or `UNIFI_AXI_INTERNAL_API='{"enabled":true}'` for an environment profile).
-  A profile that already enabled it for reservations can run the newer change commands too, unless it lists `internalApi.operations`.
+  A profile that already enabled it for reservations can run the newer change commands too, unless it lists `internalApi.operations` or the change is one of the guarded ones below.
+- Changes that are hard to undo run only when `internalApi.operations` names them:
+  `upgradeDeviceFirmware`, `createVpnConfig`, `updateVpnConfig`, `deleteVpnConfig`, `createRadiusConfig`, `updateRadiusConfig`, `deleteRadiusConfig`, `createRadiusUser`, `updateRadiusUser`, `deleteRadiusUser`, `restoreBackup`, `setAdminRole` and `revokeAdmin`.
+  The list allows only what it names, so it must also name every other internal change the profile should keep.
 - Internal writes then follow the same write setting as official writes.
   `internalApi.allowWrites` and `internalApi.operations` are optional restrictions.
   `internalApi.operations` takes operation names such as `setClientReservation`, `blockClient`, `setSwitchPort` or `createPortForward`.
@@ -282,7 +285,7 @@ Settings absent from Ubiquiti's official Integration API are isolated behind an 
   `writes.operations` applies to internal writes only when both `internalApi.allowWrites` and `internalApi.operations` are absent.
   `UNIFI_AXI_READ_ONLY=1` refuses all writes.
 - Every internal help, read, write preview, receipt, and error response includes explicit `apiSurface: internal` and `unofficial: true` metadata and never mixes with `/proxy/network/integration` calls.
-- Schemas are version-pinned (`src/internal-schemas-11.1.61.json` and `src/internal-settings-schemas-11.1.61.json`, supporting Network `11.1.61`).
+- Schemas are version-pinned (`src/internal-schemas-11.1.61.json`, `src/internal-settings-schemas-11.1.61.json` and `src/internal-system-schemas-11.1.61.json`, supporting Network `11.1.61`).
   Unpinned controller versions fail closed with `UNVERIFIED_API_VERSION`.
 - Internal writes enforce the same safety invariants as official writes: preview-first, exact confirmation binding, pre-send drift check, durable `WriteJournal` ownership (`write show` / `write reconcile`), no mutation retries, secret redaction (following `showSecrets`), and read-back verification.
   A change made by someone else after the preview refuses the write.
@@ -290,8 +293,10 @@ Settings absent from Ubiquiti's official Integration API are isolated behind an 
 - Hosted execution runs internal reads, and runs internal writes when the profile sets `internalApi.allowWrites: true` and an `internalApi.operations` list.
   A controller refusal returns `WRITE_REJECTED` with the controller's HTTP status.
 - Authentication uses only the existing `X-API-KEY` API key (no username/password, cookie, or session login).
-  Payload shapes come from public client libraries, not from a capture.
+  Payload shapes are hand-made from public client libraries and community notes, not captured from a controller.
   Live controller behavior of the internal API with `X-API-KEY` remains unverified without a real controller.
+- Secrets that the controller returns in ordinary records, such as VPN keys, RADIUS secrets and passwords, appear as `[REDACTED]`.
+  Previews always hide them, and reads show them only with `showSecrets`.
 
 What each group changes:
 
@@ -305,6 +310,20 @@ What each group changes:
 - `update` on port profiles, routes, port forwarding and NAT changes only the fields in the body file and keeps the rest, unlike an official `update`.
   A `create` that matches an existing record sends nothing, and a `create` reusing another record's name is refused with `NAME_CONFLICT`.
   Controller-managed records are refused with `PROTECTED_RECORD`.
+- `ap-group` and `dhcp-option` manage access point groups and custom DHCP option definitions.
+  `network dhcp-option set` and `clear` take `--network-id` and `--option-id` and change only that option's value on a corporate or guest network.
+- `device radio set` takes `--device-mac` and `--radio ng|na|6e` and sends every other radio back as read.
+  `device config set` changes the alias, LED and band steering.
+- `device firmware upgrade` upgrades one device to the version the controller offers, and stays `accepted` until `write reconcile` sees that version.
+- `wan config update` changes an existing WAN connection, including failover and load balancing.
+  It never creates or deletes one, and it can cut the connection you reach the controller over.
+- `vpn config` manages VPN servers, clients and site-to-site tunnels. `radius config` and `radius user` manage login servers and their accounts.
+- `threat set` changes intrusion prevention and ad blocking, and `country-block set` changes country restrictions.
+- `backup create` returns a `downloadPath` once and `backup delete` takes the `--filename` that `backup list` reports.
+  `backup restore --file` replaces the whole configuration, including changes made since the backup, and stays `accepted`.
+  Restore rests on the weakest source of all: no public client has been seen to call the upload.
+- `admin role set` and `revoke` change an existing admin of the site, never a super admin.
+- `alerts set` turns alert email on or off, and `syslog set` changes remote logging.
 - `unifi-axi <command> --help` lists the accepted body fields.
 
 ## Limitations
@@ -313,7 +332,8 @@ What each group changes:
   Other versions are read-only and unverified.
 - Known vendor contract conflicts are blocked rather than normalized, for example all 11.0.97 and 11.1.61 device reads fail with `CONTRACT_CONFLICT` (CF-007), and unknown named firewall protocols are refused.
   The conflict registry is `src/contract-conflicts.json` and the reviewed resolutions are in `src/normalization-ledger.json`.
-- WAN, VPN and RADIUS changes, UniFi OS backup and restore, firmware upgrades and administrator management are absent from the vendor contracts.
+- WAN, VPN and RADIUS changes, backup and restore, firmware upgrades and administrator roles are absent from the vendor contracts and exist only as the opt-in internal commands.
+  UniFi OS console backup and administrator creation are not covered.
 - SSH is excluded.
   The unofficial internal controller API covers only the commands listed under [UI Coverage Ledger and Opt-In Internal API Adapter](#ui-coverage-ledger-and-opt-in-internal-api-adapter), is opt-in per profile with `internalApi.enabled: true` and uses only the existing API key.
 - The vendor offers no atomic conditional write, so concurrent changes can still occur after the final pre-dispatch read.

@@ -15,6 +15,8 @@ const supportFiles = new Set([
   'fixtures/contracts.json',
   'fixtures/fake-egress.mjs',
   'fixtures/internal-settings.json',
+  'fixtures/internal-system.json',
+  'internal-harness.ts',
   'fixtures/no-network.mjs',
   'fixtures/variant-obligations.json',
   'fixtures/vendor-errors.json',

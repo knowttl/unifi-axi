@@ -1,23 +1,19 @@
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { internalCatalogue, type InternalOperation } from './internal-catalogue.js';
 import {
-  fetchUserById, fetchUsers, normalizeMac, readBodyFile, validateAgainstSchema, validateRestUserResponse,
-  type ChangeKind, type InternalChange, type InternalContext, type InternalSchemaBundle, type InternalUserRecord, type ResolvedSite,
-  type SchemaProperty,
+  fetchUserById, fetchUsers, hideSecrets, normalizeMac, validateRestUserResponse,
+  type ChangeKind, type InternalChange, type InternalContext, type InternalUserRecord, type ResolvedSite,
 } from './internal-context.js';
-import schemaFile from './internal-settings-schemas-11.1.61.json' with { type: 'json' };
+import {
+  bodyChanges, changesNothing, invalid, list, mismatch, objectIdPattern, pick, recordId, same, settingsHash, settingsSchema, systemHash, validated,
+  type Planned, type Row,
+} from './internal-shared.js';
+import { systemHandlers } from './internal-system.js';
 import { ToolError } from './security.js';
 import { readInternalJson, type InternalSurface } from './transport.js';
 import { digest, type Intent } from './write-journal.js';
 
-const bundles: Record<string, InternalSchemaBundle> = { '11.1.61': schemaFile as unknown as InternalSchemaBundle };
-// Kept apart from the reservation schema file, whose hash is part of every stored reservation identity.
-const schemaHash = createHash('sha256').update(readFileSync(new URL('./internal-settings-schemas-11.1.61.json', import.meta.url))).digest('hex');
-const objectIdPattern = /^[a-fA-F0-9]{24}$/;
-
-type Row = Record<string, unknown>;
+export { settingsSchema };
 
 interface DeviceRecord {
   _id: string;
@@ -25,36 +21,6 @@ interface DeviceRecord {
   name?: string | null;
   port_table?: (Row & { port_idx: number })[];
   port_overrides?: (Row & { port_idx: number })[];
-}
-
-export function settingsSchema(version: string, name: string): SchemaProperty & { createRequired?: string[] } {
-  return bundles[version]!.schemas[name]!;
-}
-
-function invalid(message: string): never { throw new ToolError('INVALID_ARGUMENT', message); }
-const same = (a: unknown, b: unknown) => digest({ value: a ?? null }) === digest({ value: b ?? null });
-const pick = (row: Row, keys: string[]) => Object.fromEntries(keys.map(key => [key, row[key]]));
-const changesNothing = (changes: Row, current: Row) => Object.entries(changes).every(([key, value]) => same(value, current[key]));
-const list = (value: unknown): Row[] => Array.isArray(value) ? value as Row[] : [];
-
-function validated(ctx: InternalContext, schemaName: string, value: unknown): void {
-  const bundle = bundles[ctx.version]!;
-  const errors = validateAgainstSchema(bundle, bundle.schemas[schemaName]!, value);
-  if (errors.length > 0) throw new ToolError('RESPONSE_INVALID', `Internal API response does not match pinned ${ctx.version} schema: ${errors[0]}`);
-}
-
-async function bodyChanges(operation: InternalOperation, values: Record<string, string>): Promise<Row> {
-  const parsed = await readBodyFile(operation.command, values['body-file']);
-  const bundle = bundles['11.1.61']!;
-  const errors = validateAgainstSchema(bundle, bundle.schemas[operation.bodySchema!]!, parsed);
-  if (errors.length > 0) invalid(`Request body does not match pinned internal schema: ${errors[0]}`);
-  if (Object.keys(parsed as Row).length === 0) invalid('Request body must set at least one field.');
-  return parsed as Row;
-}
-
-function recordId(value: string | undefined): string {
-  if (!value || !objectIdPattern.test(value)) invalid('Invalid --id: expected a 24-character hexadecimal record ID.');
-  return value.toLowerCase();
 }
 
 // Reports a broken rule with the fields it reads, so that a change answers only for the rules it touches.
@@ -87,6 +53,10 @@ interface Resource {
   normalize: (changes: Row) => Row;
   // The controller may leave a field that holds its default out of a stored record.
   omitsDefaults?: boolean;
+  // Narrows a collection that also holds records of other kinds.
+  keep?: (record: Row) => boolean;
+  // Fields that a record keeps for life.
+  fixed?: string[];
   check: (record: Row, report: Report) => void;
 }
 
@@ -162,6 +132,44 @@ function checkNatRule(rule: Row, report: Report): void {
   }
 }
 
+const vpnTypes: Record<string, string[]> = {
+  'remote-user-vpn': ['wireguard-server', 'openvpn-server', 'l2tp-server'],
+  'vpn-client': ['wireguard-client', 'openvpn-client'],
+  'site-vpn': ['ipsec-vpn', 'openvpn-vpn'],
+};
+
+function checkVpn(vpn: Row, report: Report): void {
+  if (!vpnTypes[String(vpn.purpose)]?.includes(String(vpn.vpn_type))) {
+    report(['purpose', 'vpn_type'], `purpose ${String(vpn.purpose)} needs vpn_type ${vpnTypes[String(vpn.purpose)]?.join(' or ') ?? '(unknown purpose)'}.`);
+  }
+  if (vpn.ip_subnet !== undefined && !cidrFamily(String(vpn.ip_subnet))) report(['ip_subnet'], 'ip_subnet must be a CIDR subnet.');
+  for (const subnet of Array.isArray(vpn.remote_vpn_subnets) ? vpn.remote_vpn_subnets : []) {
+    if (!cidrFamily(String(subnet))) report(['remote_vpn_subnets'], 'Each remote_vpn_subnets entry must be a CIDR subnet.');
+  }
+}
+
+function checkWan(wan: Row, report: Report): void {
+  const needs = { static: ['wan_ip', 'wan_netmask', 'wan_gateway'], pppoe: ['wan_username', 'x_wan_password'] }[String(wan.wan_type)] ?? [];
+  for (const key of needs) if (!wan[key]) report(['wan_type', key], `wan_type ${String(wan.wan_type)} needs ${key}.`);
+  if (wan.wan_load_balance_type === 'weighted' && !wan.wan_load_balance_weight) {
+    report(['wan_load_balance_type', 'wan_load_balance_weight'], 'Weighted load balancing needs wan_load_balance_weight.');
+  }
+}
+
+function checkRadius(profile: Row, report: Report): void {
+  if (profile.use_usg_auth_server !== true && !list(profile.auth_servers).length) {
+    report(['use_usg_auth_server', 'auth_servers'], 'A RADIUS profile needs auth_servers or use_usg_auth_server.');
+  }
+  if (profile.accounting_enabled === true && profile.use_usg_acct_server !== true && !list(profile.acct_servers).length) {
+    report(['accounting_enabled', 'use_usg_acct_server', 'acct_servers'], 'accounting_enabled needs acct_servers or use_usg_acct_server.');
+  }
+}
+
+function checkDhcpOption(option: Row, report: Report): void {
+  if (option.type === 'integer' && !option.width) report(['type', 'width'], 'An integer option needs width.');
+}
+
+const purposes = (...names: string[]) => (record: Row) => names.includes(String(record.purpose));
 const unchanged = (changes: Row) => changes;
 const resources: Record<string, Resource> = {
   'port-profile': {
@@ -180,7 +188,7 @@ const resources: Record<string, Resource> = {
       ...(changes.domains ? { domains: withPorts(changes.domains) } : {}),
       ...(changes.ip_addresses ? { ip_addresses: withPorts(changes.ip_addresses) } : {}),
     }),
-    omitsDefaults: true, check: checkTrafficRoute,
+    omitsDefaults: true, fixed: ['matching_target'], check: checkTrafficRoute,
   },
   'port-forward': {
     label: 'port forward', surface: 'v1', path: '/rest/portforward', schema: 'portForward', nameKey: 'name',
@@ -200,6 +208,34 @@ const resources: Record<string, Resource> = {
     }),
     omitsDefaults: true, check: checkNatRule,
   },
+  'ap-group': {
+    label: 'access point group', surface: 'v2', path: '/apgroups', schema: 'apGroup', nameKey: 'name',
+    defaults: { device_macs: [] }, omitsDefaults: true,
+    normalize: changes => Array.isArray(changes.device_macs)
+      ? { ...changes, device_macs: [...new Set(changes.device_macs.map(mac => String(mac).toLowerCase()))] } : changes,
+    check: () => {},
+  },
+  'dhcp-option': {
+    label: 'custom DHCP option', surface: 'v1', path: '/rest/dhcpoption', schema: 'dhcpOption', nameKey: 'name',
+    defaults: { signed: false }, normalize: unchanged, omitsDefaults: true, check: checkDhcpOption,
+  },
+  'wan-config': {
+    label: 'WAN connection', surface: 'v1', path: '/rest/networkconf', schema: 'wanConfig', nameKey: 'name',
+    defaults: {}, normalize: unchanged, keep: purposes('wan'), check: checkWan,
+  },
+  'vpn-config': {
+    label: 'VPN configuration', surface: 'v1', path: '/rest/networkconf', schema: 'vpnConfig', nameKey: 'name',
+    defaults: { enabled: true }, normalize: unchanged, omitsDefaults: true,
+    keep: purposes('remote-user-vpn', 'site-vpn', 'vpn-client'), fixed: ['purpose', 'vpn_type'], check: checkVpn,
+  },
+  'radius-config': {
+    label: 'RADIUS profile', surface: 'v1', path: '/rest/radiusprofile', schema: 'radiusConfig', nameKey: 'name',
+    defaults: {}, normalize: unchanged, check: checkRadius,
+  },
+  'radius-user': {
+    label: 'RADIUS user', surface: 'v1', path: '/rest/account', schema: 'radiusUser', nameKey: 'name',
+    defaults: {}, normalize: unchanged, check: () => {},
+  },
 };
 
 // A stored record as it compares with a request, with the defaults the controller left out filled in.
@@ -216,7 +252,8 @@ const findRecord = <T extends { _id: string }>(records: T[], id: string) => reco
 
 function recordView(ctx: InternalContext, resource: Resource, record: Row & { _id: string }): Row {
   const fields = [...Object.keys(settingsSchema(ctx.version, resource.schema).properties!), 'is_predefined', 'setting_preference', 'attr_no_edit', 'attr_no_delete'];
-  return { id: record._id.toLowerCase(), ...Object.fromEntries(fields.filter(key => record[key] !== undefined).map(key => [key, record[key]])) };
+  const view = { id: record._id.toLowerCase(), ...Object.fromEntries(fields.filter(key => record[key] !== undefined).map(key => [key, record[key]])) };
+  return ctx.redactor.showsVendorSecrets ? view : hideSecrets(view) as Row;
 }
 
 function metadataView(user: InternalUserRecord): Row {
@@ -242,6 +279,8 @@ async function fetchDevice(ctx: InternalContext, siteReference: string, mac: str
 
 export async function readInternalSettings(ctx: InternalContext, operation: InternalOperation, site: ResolvedSite,
   values: Record<string, string>, switches: ReadonlySet<string>): Promise<Row> {
+  const system = systemHandlers[operation.resource!];
+  if (system) return system.read!(ctx, operation, site, values);
   if (operation.resource === 'client-metadata') {
     const mac = values.mac ? normalizeMac(values.mac, '--mac') : undefined;
     if (operation.action === 'show') return { client: metadataView(await knownUser(ctx, site.internalReference, mac!)) };
@@ -260,7 +299,7 @@ export async function readInternalSettings(ctx: InternalContext, operation: Inte
     return { device: { id: device._id.toLowerCase(), mac: device.mac.toLowerCase(), name: device.name ?? null }, ports: switchPorts, count: switchPorts.length };
   }
   const resource = resources[operation.resource!]!;
-  const records = await fetchRecords(ctx, site.internalReference, resource);
+  const records = (await fetchRecords(ctx, site.internalReference, resource)).filter(record => resource.keep?.(record) ?? true);
   if (operation.action === 'show') {
     const id = recordId(values.id);
     const record = findRecord(records, id);
@@ -272,6 +311,8 @@ export async function readInternalSettings(ctx: InternalContext, operation: Inte
 
 // The request as the caller named it. It alone binds a request ID, so a replay never depends on controller state.
 async function requestInput(operation: InternalOperation, values: Record<string, string>): Promise<Row> {
+  const system = systemHandlers[operation.resource!];
+  if (system) return system.input(operation, values);
   const body = operation.bodySchema ? { changes: await bodyChanges(operation, values) } : {};
   if (operation.resource === 'client' || operation.resource === 'client-metadata') return { mac: normalizeMac(values.mac!, '--mac'), ...body };
   if (operation.resource === 'switch-port') {
@@ -280,12 +321,13 @@ async function requestInput(operation: InternalOperation, values: Record<string,
   return { ...(operation.action === 'create' ? {} : { id: recordId(values.id) }), ...body };
 }
 
+const firstStage = ['client', 'client-metadata', 'switch-port', 'port-profile', 'static-route', 'traffic-route', 'port-forward', 'nat'];
+
 function binding(ctx: InternalContext, operation: InternalOperation, site: ResolvedSite, input: Row): string {
+  const schemaHash = firstStage.includes(operation.resource!) ? settingsHash : systemHash;
   return digest({ apiSurface: 'internal', identity: ctx.identity, schemaHash, operation: operation.id,
     site: site.id, siteReference: site.internalReference, input, grants: [operation.operationName] });
 }
-
-type Planned = Pick<InternalChange, 'method' | 'surface' | 'subpath' | 'target' | 'body' | 'state' | 'projection' | 'noop' | 'switchPort'>;
 
 async function planClient(ctx: InternalContext, operation: InternalOperation, site: ResolvedSite, input: Row): Promise<Planned> {
   const mac = input.mac as string;
@@ -339,7 +381,8 @@ function checkChange(resource: Resource, changes: Row, stored: Row, merged: Row)
 
 async function planRecord(ctx: InternalContext, operation: InternalOperation, site: ResolvedSite, input: Row): Promise<Planned> {
   const resource = resources[operation.resource!]!;
-  const records = await fetchRecords(ctx, site.internalReference, resource);
+  const everything = await fetchRecords(ctx, site.internalReference, resource);
+  const records = everything.filter(record => resource.keep?.(record) ?? true);
   const surface = resource.surface;
   if (operation.action === 'create') {
     const changes = input.changes as Row;
@@ -352,7 +395,7 @@ async function planRecord(ctx: InternalContext, operation: InternalOperation, si
     if (identical) {
       return { ...shared, target: identical._id.toLowerCase(), body: desired, state: { existing: identical }, projection: desired, noop: true };
     }
-    if (records.some(record => record[resource.nameKey] === desired[resource.nameKey])) {
+    if (everything.some(record => record[resource.nameKey] === desired[resource.nameKey])) {
       throw new ToolError('NAME_CONFLICT', `Another ${resource.label} already has this ${resource.nameKey}. Update it, or choose another ${resource.nameKey}.`);
     }
     if (operation.resource === 'nat') {
@@ -373,9 +416,8 @@ async function planRecord(ctx: InternalContext, operation: InternalOperation, si
   const shared = { surface, subpath: `${resource.path}/${id}`, target: id, state: current };
   if (removing) return { ...shared, method: 'DELETE', body: undefined, projection: { deleted: id }, noop: false };
   const changes = resource.normalize(input.changes as Row);
-  if (operation.resource === 'traffic-route' && 'matching_target' in changes && changes.matching_target !== current.matching_target) {
-    invalid('matching_target cannot change. Delete the route and create another.');
-  }
+  const locked = resource.fixed?.find(field => field in changes && changes[field] !== current[field]);
+  if (locked) invalid(`${locked} cannot change. Delete the ${resource.label} and create another.`);
   const merged = { ...current, ...changes };
   const stored = complete(resource, current);
   checkChange(resource, changes, stored, merged);
@@ -388,14 +430,15 @@ function operationFor(id: string): InternalOperation {
 
 async function prepare(ctx: InternalContext, operation: InternalOperation, site: ResolvedSite, values: Record<string, string>): Promise<InternalChange> {
   const input = await requestInput(operation, values);
-  const plan = operation.resource === 'client' || operation.resource === 'client-metadata' ? planClient
+  const system = systemHandlers[operation.resource!];
+  const plan = system ? system.plan : operation.resource === 'client' || operation.resource === 'client-metadata' ? planClient
     : operation.resource === 'switch-port' ? planSwitchPort : planRecord;
   return { ...await plan(ctx, operation, site, input), site, binding: binding(ctx, operation, site, input), grants: [operation.operationName] };
 }
 
-function mismatch(): never { throw new ToolError('RESPONSE_INVALID', 'Internal mutation acknowledgement does not match the selected record.'); }
-
 function acknowledge(ctx: InternalContext, operation: InternalOperation, response: unknown, record: Intent): string | null {
+  const system = systemHandlers[operation.resource!];
+  if (system) return system.acknowledge(ctx, operation, response, record);
   if (operation.resource === 'client') {
     validated(ctx, 'commandResponse', response);
     return record.target;
@@ -424,6 +467,8 @@ function acknowledge(ctx: InternalContext, operation: InternalOperation, respons
 
 async function verify(ctx: InternalContext, siteReference: string, record: Intent): Promise<boolean> {
   const operation = operationFor(record.operation);
+  const system = systemHandlers[operation.resource!];
+  if (system) return system.verify(ctx, siteReference, operation, record);
   const matches = (row: Row) => digest(pick(row, record.bodyKeys)) === record.bodyHash;
   // A reconnect leaves nothing on the controller to read back.
   if (operation.action === 'reconnect') return false;
@@ -439,8 +484,9 @@ async function verify(ctx: InternalContext, siteReference: string, record: Inten
     return operation.action === 'reset' ? !entry : entry !== undefined && matches(entry);
   }
   const resource = resources[operation.resource!]!;
+  if (!record.target) return false;
   const records = await fetchRecords(ctx, siteReference, resource);
-  const current = findRecord(records, record.target!);
+  const current = findRecord(records, record.target);
   return operation.action === 'delete' ? !current : current !== undefined && matches(complete(resource, current));
 }
 
@@ -449,4 +495,5 @@ export const internalSettingsKind: ChangeKind = {
   matches: async (ctx, operation, site, values, previous) => previous.binding === binding(ctx, operation, site, await requestInput(operation, values)),
   acknowledge,
   verify,
+  result: (operation, response) => systemHandlers[operation.resource!]?.result?.(operation, response) ?? {},
 };

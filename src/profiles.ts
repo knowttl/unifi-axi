@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, win32 } from 'node:path';
 import { isIP } from 'node:net';
 import { X509Certificate } from 'node:crypto';
+import { namedOperations } from './internal-catalogue.js';
 import { PrivateFiles } from './private-file.js';
 import { Redactor, ToolError } from './security.js';
 import contractHashes from './contract-versions.json' with { type: 'json' };
@@ -53,6 +54,7 @@ export function internalApiEnabled(profile: Profile): boolean {
 export function internalWriteAllowed(profile: Profile, grants: string[]): boolean {
   const internal = profile.internalApi;
   if (enabled(process.env.UNIFI_AXI_READ_ONLY) || internal?.enabled !== true) return false;
+  if (grants.some(grant => namedOperations.has(grant) && !internal.operations?.includes(grant))) return false;
   if (hostedRun()) return internal.allowWrites === true && Array.isArray(internal.operations) &&
     grants.every(grant => internal.operations!.includes(grant));
   if ((internal.allowWrites ?? profile.writes?.allowWrites ?? true) !== true) return false;

@@ -2,14 +2,16 @@ import { connect, checkServerIdentity } from 'node:tls';
 import { Agent, request } from 'node:https';
 import { isIP } from 'node:net';
 import { earlierSecrets, type Profile } from './profiles.js';
-import { Redactor, ToolError } from './security.js';
+import { Redactor, secretKeyPattern, ToolError } from './security.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export interface ReadBudget { deadline: number; bytes: number }
 export interface PeerIdentity { leaf: string; address: string }
 interface Mutation {
   method: string;
-  body: string | undefined;
+  body: string | Buffer | undefined;
+  contentType?: string;
+  timeoutMs?: number;
   status: number | number[];
   bodyless?: boolean;
   allowEmpty?: boolean;
@@ -36,11 +38,11 @@ export class UpstreamError extends ToolError {
 function vendorFailure(status: number, text: string, apiKey: string, mutation?: Mutation, earlier = false): UpstreamError {
   const redactor = new Redactor();
   redactor.register(apiKey);
-  if (mutation?.body) {
+  if (typeof mutation?.body === 'string') {
     const register = (value: unknown): void => {
       if (!value || typeof value !== 'object') return;
       for (const [key, child] of Object.entries(value)) {
-        if (/passphrase|password|token|secret|api[-_]?key/i.test(key) && typeof child === 'string') redactor.register(child);
+        if (secretKeyPattern.test(key) && typeof child === 'string') redactor.register(child);
         else register(child);
       }
     };
@@ -135,7 +137,13 @@ export async function sendMutation(profile: Profile, apiKey: string, path: strin
 }
 
 export async function sendInternalMutation(profile: Profile, keyValue: string, siteReference: string, subpath: string, mutation: Mutation, surface: InternalSurface = 'v1'): Promise<unknown> {
-  return requestJson(profile, keyValue, internalPath(siteReference, surface, subpath), Date.now() + 10_000, readBudget(), false, undefined, mutation);
+  return requestJson(profile, keyValue, internalPath(siteReference, surface, subpath), Date.now() + (mutation.timeoutMs ?? 10_000), readBudget(), false, undefined, mutation);
+}
+
+// Some internal lists are served only to a POST command. This changes nothing on the controller.
+export async function queryInternal(profile: Profile, keyValue: string, siteReference: string, subpath: string, body: Record<string, unknown>, peer: PeerIdentity): Promise<unknown> {
+  return sendInternalMutation(profile, keyValue, siteReference, subpath,
+    { method: 'POST', body: JSON.stringify(body), status: 200, peer, beforeSend: async () => {} });
 }
 
 async function requestJson(profile: Profile, apiKey: string, path: string, expires: number, budget: ReadBudget, retry: boolean,
@@ -188,7 +196,7 @@ async function requestJson(profile: Profile, apiKey: string, path: string, expir
       const call = request(new URL(path, origin), {
         method: mutation?.method ?? 'GET', agent,
         headers: { 'X-API-KEY': apiKey, Accept: 'application/json',
-          ...(mutation?.body !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(mutation.body) } : {}) },
+          ...(mutation?.body !== undefined ? { 'Content-Type': mutation.contentType ?? 'application/json', 'Content-Length': Buffer.byteLength(mutation.body) } : {}) },
       }, response => {
         const status = response.statusCode ?? 0;
         const failed = ![mutation?.status ?? 200].flat().includes(status);

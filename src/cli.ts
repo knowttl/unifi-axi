@@ -168,6 +168,7 @@ export async function main(args: string[]): Promise<number> {
         path: internalOp.path,
         versions: [...internalOp.versions],
         optIn: `The internal API is an unofficial controller surface and stays off by default. ${internalOptInHelp} Writes then follow the profile write setting.`,
+        ...(internalOp.named ? { namedOperation: `This change is hard to undo. Execution also needs "${internalOp.operationName}" in internalApi.operations.` } : {}),
         permission: 'The controller decides what the API key may do. The profile can restrict writes further.',
         output: internalOp.effect === 'write'
           ? 'Preview by default. Execution requires the internal API opt-in, a matching confirmation and a stable request ID. UNIFI_AXI_READ_ONLY, a profile write restriction, or hosted execution without internalApi.allowWrites: true and an internalApi.operations list refuses it.'

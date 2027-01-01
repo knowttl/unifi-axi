@@ -5,6 +5,8 @@ export class ToolError extends Error {
 export const REDACTED = '[REDACTED]';
 const credentialKey = /^(?:api[-_]?key|authorization|token|accessToken|refreshToken|clientSecret|privateKey)$/i;
 const vendorSecretKey = /^(?:password|passphrase)$/i;
+// Fields that hold a secret. The controller prefixes most of its own with x_.
+export const secretKeyPattern = /^x_|private_?key|preshared_?key|pre_shared_key|password|passphrase|token|secret|api[-_]?key|^openvpn_configuration$|^wireguard_client_configuration_file$/i;
 
 // One forward scan per pattern keeps redaction linear on hostile responses.
 export function redactPemBlocks(text: string, replace: (match: string, at: number) => string = () => REDACTED): string {
@@ -137,6 +139,8 @@ export class Redactor {
 
   // The stored API key stays redacted through text() even when vendor secrets are shown.
   showVendorSecrets(): void { this.vendorSecrets = true; }
+
+  get showsVendorSecrets(): boolean { return this.vendorSecrets; }
 
   // A hosted run without the switch keeps the earlier notice, which only a hidden string raised.
   keepEarlierNotice(): void { this.earlierNotice = true; }

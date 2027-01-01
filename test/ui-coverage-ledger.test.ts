@@ -130,13 +130,11 @@ test('UI coverage ledger has zero drift against opt-in internal API commands', (
   }
 });
 
-test('UI coverage ledger records the stage 1 items as built and leaves the stage 2 items planned', () => {
+test('UI coverage ledger records all fifteen settings of the scope decision as built', () => {
   const byId = new Map(ledger.entries.map(entry => [entry.id, entry]));
-  for (const id of ['UI-008', 'UI-073', 'UI-074', 'UI-075', 'UI-076', 'UI-077']) {
+  for (const id of ['UI-008', 'UI-015', 'UI-021', 'UI-073', 'UI-074', 'UI-075', 'UI-076', 'UI-077',
+    'UI-086', 'UI-087', 'UI-092', 'UI-093', 'UI-094', 'UI-097', 'UI-098']) {
     assert.equal(byId.get(id)?.status, 'implemented', id);
     assert.equal(byId.get(id)?.surface, 'internal', id);
-  }
-  for (const id of ['UI-015', 'UI-021', 'UI-086', 'UI-087', 'UI-092', 'UI-093', 'UI-094', 'UI-097', 'UI-098']) {
-    assert.equal(byId.get(id)?.status, 'planned', id);
   }
 });

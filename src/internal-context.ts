@@ -21,6 +21,9 @@ export interface SchemaProperty {
   nullable?: boolean;
   pattern?: string;
   format?: string;
+  // With a format: literals accepted in its place, and whether a leading ! may negate the value.
+  allow?: string[];
+  negatable?: boolean;
   const?: unknown;
   maxLength?: number;
   minimum?: number;
@@ -66,6 +69,27 @@ export interface InternalUserRecord {
   blocked?: boolean | null;
   [key: string]: unknown;
 }
+
+// The address family, or 0. A zone names an interface of one host, so a controller setting never carries one.
+export const ipFamily = (value: string): number => value.includes('%') ? 0 : isIP(value);
+
+// The address family of a well-formed CIDR subnet, or 0.
+export function cidrFamily(value: string): number {
+  const [address = '', prefix = '', ...extra] = value.split('/');
+  const family = ipFamily(address);
+  return !extra.length && /^\d{1,3}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128) ? family : 0;
+}
+
+const ipv4 = (value: string): boolean => ipFamily(value) === 4;
+// The only place that says what an IPv4 value is. A schema names a format rather than spelling out a pattern.
+const stringFormats: Record<string, { expected: string; accepts: (value: string) => boolean }> = {
+  ipv4: { expected: 'IPv4 address', accepts: ipv4 },
+  'ipv4-subnet': { expected: 'IPv4 subnet', accepts: value => cidrFamily(value) === 4 },
+  'ipv4-match': {
+    expected: 'IPv4 address, subnet or range',
+    accepts: value => cidrFamily(value) === 4 || (value.split('-').length <= 2 && value.split('-').every(ipv4)),
+  },
+};
 
 export function validateAgainstSchema(bundle: InternalSchemaBundle, schema: SchemaProperty, value: unknown, path = ''): string[] {
   if (schema.$ref) {
@@ -119,8 +143,12 @@ export function validateAgainstSchema(bundle: InternalSchemaBundle, schema: Sche
     if (schema.pattern && !new RegExp(schema.pattern).test(value)) {
       return [`${path || '/'}: does not match pattern`];
     }
-    if (schema.format === 'ipv4' && (isIP(value) !== 4 || value.includes('%'))) {
-      return [`${path || '/'}: expected IPv4 address`];
+    if (schema.format !== undefined) {
+      const subject = schema.negatable ? value.replace(/^!/, '') : value;
+      const format = stringFormats[schema.format];
+      if (!schema.allow?.includes(subject) && !format?.accepts(subject)) {
+        return [`${path || '/'}: expected ${format?.expected ?? `a known format, not ${schema.format}`}`];
+      }
     }
     if (schema.maxLength !== undefined && value.length > schema.maxLength) {
       return [`${path || '/'}: exceeds maxLength ${schema.maxLength}`];
@@ -152,7 +180,7 @@ export function hideSecrets(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(hideSecrets);
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value).map(([key, item]) =>
-    [key, secretKeyPattern.test(key) && item !== '' && item !== null && typeof item !== 'boolean' ? hideVendorSecret() : hideSecrets(item)]));
+    [key, secretKeyPattern.test(key) && item !== '' && item !== null && item !== undefined && typeof item !== 'boolean' ? hideVendorSecret() : hideSecrets(item)]));
 }
 
 export function getSchemaBundle(version: string): { bundle: InternalSchemaBundle; schemaHash: string } {

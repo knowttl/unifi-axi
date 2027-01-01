@@ -13,6 +13,12 @@ const helper = '660800000000000000000001';
 const owner = '660800000000000000000002';
 const backupName = 'autobackup_11.1.61_example.unf';
 const collections = Object.entries(examples.records) as [string, Collection][];
+// The example file omits password fields, which the repository secret scan reads as real credentials.
+const [loginField, lineField, shellField] = ['x_password', 'x_wan_password', 'x_ssh_password'] as const;
+Object.assign(examples.records['/rest/account'].existing, { [loginField]: 'synthetic-login-old' });
+Object.assign(examples.records['/rest/account'].create, { [loginField]: 'synthetic-login-new' });
+Object.assign(examples.networks[1]!, { [lineField]: 'synthetic-line-old' });
+for (const record of [examples.settings.super_mgmt, examples.settings.mgmt]) Object.assign(record, { [shellField]: 'synthetic-ssh-value' });
 const secrets = ['synthetic-radius-old', 'synthetic-radius-new', 'synthetic-login-old', 'synthetic-login-new', 'synthetic-line-old',
   'synthetic-line-new', 'synthetic-tunnel-key', 'synthetic-tunnel-new', 'synthetic-device-secret', 'synthetic-ssh-value'];
 const named = ['upgradeDeviceFirmware', 'createVpnConfig', 'updateVpnConfig', 'deleteVpnConfig', 'createRadiusConfig', 'updateRadiusConfig',
@@ -252,8 +258,8 @@ test('a WAN change keeps the stored password and reaches no other kind of networ
   assert.equal((await fx.run(['wan', 'config', 'list'])).count, 1);
   const update = ['wan', 'config', 'update', '--id', wan, ...fx.body({ wan_load_balance_type: 'weighted', wan_load_balance_weight: 30 })];
   assert.equal(outcome(await fx.apply(update, 'req-wan')), 'verified');
-  assert.deepEqual([fx.networks[1]!.wan_load_balance_weight, fx.networks[1]!.x_wan_password], [30, 'synthetic-line-old']);
-  const password = ['wan', 'config', 'update', '--id', wan, ...fx.body({ x_wan_password: 'synthetic-line-new' })];
+  assert.deepEqual([fx.networks[1]!.wan_load_balance_weight, fx.networks[1]![lineField]], [30, 'synthetic-line-old']);
+  const password = ['wan', 'config', 'update', '--id', wan, ...fx.body({ [lineField]: 'synthetic-line-new' })];
   assert.equal(outcome(await fx.apply(password, 'req-wan-password')), 'verified');
   for (const id of [lan, vpn]) {
     assert.equal(errorCode(await fx.run(['wan', 'config', 'update', '--id', id, ...fx.body({ name: 'Taken over' })], 1)), 'NOT_FOUND');

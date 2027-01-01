@@ -60,3 +60,9 @@ test('a format the validator does not know refuses every value', () => {
   const bundle = { version: 'x', apiSurface: 'internal', transportPrefix: '', schemas: {} } satisfies InternalSchemaBundle;
   assert.notEqual(validateAgainstSchema(bundle, { type: 'string', format: 'ipv4-adress' }, '192.168.10.7').length, 0);
 });
+
+test('a format the validator does not know refuses an allowed literal', () => {
+  const bundle = { version: 'x', apiSurface: 'internal', transportPrefix: '', schemas: {} } satisfies InternalSchemaBundle;
+  const schema = { type: 'string', format: 'ipv4-adress', allow: ['any'], negatable: true };
+  for (const value of ['any', '!any']) assert.notEqual(validateAgainstSchema(bundle, schema, value).length, 0, value);
+});

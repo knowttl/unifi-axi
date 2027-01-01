@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import { internalCatalogue, type InternalOperation } from './internal-catalogue.js';
 import {
-  fetchUserById, fetchUsers, hideSecrets, normalizeMac, validateRestUserResponse,
+  cidrFamily, fetchUserById, fetchUsers, hideSecrets, ipFamily, normalizeMac, validateRestUserResponse,
   type ChangeKind, type InternalChange, type InternalContext, type InternalUserRecord, type ResolvedSite,
 } from './internal-context.js';
 import {
@@ -35,13 +35,6 @@ function ports(value: unknown, field: string, report: Report, key = field): void
   if (!valid) report([key], `${field} must be ports or low-high ranges from 1 to 65535, separated by commas.`);
 }
 
-// The address family of a well-formed CIDR subnet, or 0.
-function cidrFamily(value: string): number {
-  const [address = '', prefix = '', ...extra] = value.split('/');
-  const family = address.includes('%') ? 0 : isIP(address);
-  return !extra.length && /^\d{1,3}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128) ? family : 0;
-}
-
 interface Resource {
   label: string;
   surface: InternalSurface;
@@ -60,8 +53,11 @@ interface Resource {
   check: (record: Row, report: Report) => void;
 }
 
-const natFilter = (filter: unknown): Row => ({ invert_address: false, invert_port: false, firewall_group_ids: [], ...filter as Row });
-const withPorts = (entries: unknown) => Array.isArray(entries) ? entries.map(entry => ({ ports: [], port_ranges: [], ...entry as Row })) : entries;
+// Only a plain object takes defaults. Anything else, such as a null entry, stays as stored.
+const filled = (defaults: Row, value: unknown) =>
+  value && typeof value === 'object' && !Array.isArray(value) ? { ...defaults, ...value } : value;
+const natFilter = (filter: unknown) => filled({ invert_address: false, invert_port: false, firewall_group_ids: [] }, filter);
+const withPorts = (entries: unknown) => Array.isArray(entries) ? entries.map(entry => filled({ ports: [], port_ranges: [] }, entry)) : entries;
 const selectorsByTarget: Record<string, string[]> = {
   DOMAIN: ['domains'], IP: ['ip_addresses', 'ip_ranges'], REGION: ['regions'], INTERNET: [],
 };
@@ -89,13 +85,13 @@ function checkTrafficRoute(route: Row, report: Report): void {
   }
   for (const entry of list(route.ip_addresses)) {
     const address = String(entry?.ip_or_subnet);
-    const family = address.includes('/') ? cidrFamily(address) : isIP(address);
+    const family = address.includes('/') ? cidrFamily(address) : ipFamily(address);
     if (!family || entry?.ip_version !== `v${family}`) {
       report(['ip_addresses'], 'Each ip_addresses entry needs a valid address or subnet and a matching ip_version (v4 or v6).');
     }
   }
   for (const entry of list(route.ip_ranges)) {
-    if (entry?.ip_version !== `v${isIP(String(entry?.ip_start))}` || entry?.ip_version !== `v${isIP(String(entry?.ip_stop))}`) {
+    if (entry?.ip_version !== `v${ipFamily(String(entry?.ip_start))}` || entry?.ip_version !== `v${ipFamily(String(entry?.ip_stop))}`) {
       report(['ip_ranges'], 'Each ip_ranges entry needs valid addresses and a matching ip_version (v4 or v6).');
     }
   }
@@ -141,10 +137,6 @@ const vpnTypes: Record<string, string[]> = {
 function checkVpn(vpn: Row, report: Report): void {
   if (!vpnTypes[String(vpn.purpose)]?.includes(String(vpn.vpn_type))) {
     report(['purpose', 'vpn_type'], `purpose ${String(vpn.purpose)} needs vpn_type ${vpnTypes[String(vpn.purpose)]?.join(' or ') ?? '(unknown purpose)'}.`);
-  }
-  if (vpn.ip_subnet !== undefined && !cidrFamily(String(vpn.ip_subnet))) report(['ip_subnet'], 'ip_subnet must be a CIDR subnet.');
-  for (const subnet of Array.isArray(vpn.remote_vpn_subnets) ? vpn.remote_vpn_subnets : []) {
-    if (!cidrFamily(String(subnet))) report(['remote_vpn_subnets'], 'Each remote_vpn_subnets entry must be a CIDR subnet.');
   }
 }
 
@@ -212,7 +204,7 @@ const resources: Record<string, Resource> = {
     label: 'access point group', surface: 'v2', path: '/apgroups', schema: 'apGroup', nameKey: 'name',
     defaults: { device_macs: [] }, omitsDefaults: true,
     normalize: changes => Array.isArray(changes.device_macs)
-      ? { ...changes, device_macs: [...new Set(changes.device_macs.map(mac => String(mac).toLowerCase()))] } : changes,
+      ? { ...changes, device_macs: [...new Set(changes.device_macs.map(mac => typeof mac === 'string' ? mac.toLowerCase() : mac))] } : changes,
     check: () => {},
   },
   'dhcp-option': {
@@ -237,6 +229,8 @@ const resources: Record<string, Resource> = {
     defaults: {}, normalize: unchanged, check: () => {},
   },
 };
+
+export const completeRecord = (name: string, record: Row): Row => complete(resources[name]!, record);
 
 // A stored record as it compares with a request, with the defaults the controller left out filled in.
 const complete = (resource: Resource, record: Row): Row =>

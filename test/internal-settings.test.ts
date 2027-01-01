@@ -453,3 +453,42 @@ test('a v1 update answered without the record is unknown and is never sent again
     assert.equal(fx.mutations.length, 1, args.join(' '));
   }
 });
+
+test('traffic route addresses and ranges refuse zone-qualified IPv6', async t => {
+  const fx = await createController(t);
+  const traffic = (selector: Row) => ['route', 'traffic', 'create', ...fx.body({ ...examples.records['/trafficroutes'].create, ...selector })];
+  const range = (ip_start: string, ip_stop: string) => ({ ip_addresses: [], ip_ranges: [{ ip_start, ip_stop, ip_version: 'v6' }] });
+  for (const selector of [{ ip_addresses: [{ ip_or_subnet: 'fe80::1%eth0', ip_version: 'v6' }] },
+    range('fe80::1%eth0', 'fe80::9'), range('fe80::1', 'fe80::9%eth0')]) {
+    assert.equal(errorCode(await fx.run(traffic(selector), 1)), 'INVALID_ARGUMENT', JSON.stringify(selector));
+  }
+  await fx.preview(traffic({ ip_addresses: [{ ip_or_subnet: 'fe80::1', ip_version: 'v6' }] }));
+  await fx.preview(traffic(range('fe80::1', 'fe80::9')));
+  assert.equal(fx.mutations.length, 0);
+});
+
+test('port forward and NAT addresses refuse out of range octets', async t => {
+  const fx = await createController(t);
+  const forward = (change: Row) => ['port-forward', 'update', '--id', String(examples.records['/rest/portforward'].existing._id), ...fx.body(change)];
+  const nat = (address: string) => ['nat', 'create', ...fx.body({ ...examples.records['/nat'].create, description: address,
+    destination_filter: { filter_type: 'ADDRESS_AND_PORT', address } })];
+  for (const args of [forward({ src: '999.1.1.1' }), forward({ src: '!10.0.0.0/33' }), forward({ src: '10.0.0.1-10.0.0.256' }),
+    forward({ destination_ip: '203.0.113.256' }), nat('203.0.113.256'), nat('203.0.113.0/33')]) {
+    assert.equal(errorCode(await fx.run(args, 1)), 'INVALID_ARGUMENT', args.join(' '));
+  }
+  for (const change of [{ src: 'any' }, { src: '!10.0.0.0/8' }, { src: '10.0.0.1-10.0.0.9' }, { destination_ip: 'any' }, { destination_ip: '203.0.113.5' }]) {
+    await fx.preview(forward(change));
+  }
+  for (const address of ['203.0.113.5', '203.0.113.0/24', '203.0.113.1-203.0.113.9']) await fx.preview(nat(address));
+  assert.equal(fx.mutations.length, 0);
+});
+
+test('default filling leaves a list entry that is not an object as stored', async () => {
+  const { completeRecord } = await import('../dist/internal-settings.js');
+  const stored = [null, 'legacy', []];
+  const route = completeRecord('traffic-route', { domains: stored, ip_addresses: [null, { ip_or_subnet: '203.0.113.7' }] });
+  assert.deepEqual(route.domains, stored);
+  assert.deepEqual(route.ip_addresses, [null, { ports: [], port_ranges: [], ip_or_subnet: '203.0.113.7' }]);
+  assert.deepEqual(completeRecord('ap-group', { device_macs: [null, 'AA:BB:CC:00:00:20'] }).device_macs, [null, 'aa:bb:cc:00:00:20']);
+  assert.equal(completeRecord('nat', { source_filter: 'legacy' }).source_filter, 'legacy');
+});

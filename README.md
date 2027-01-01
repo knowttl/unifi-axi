@@ -84,7 +84,7 @@ Global flags: `--help`, `--config <absolute-path>`, `--profile <name>`, `--site 
 | Switching | `switching lag`, `switching mc-lag-domain`, `switching switch-stack` (each `list` and `show`) |
 | Networks | `network create`, `network update`, `network delete` |
 | Write recovery | `write show --request-id <id>`, `write reconcile --request-id <id>` |
-| Unofficial, opt-in | `client reservation list/show/set/clear`, `client block/unblock/reconnect`, `client metadata list/show/set`, `switch port list/set/reset`, `switch port-profile`, `route static`, `route traffic`, `port-forward`, `nat` (the last five each `list/show/create/update/delete`) |
+| Unofficial, opt-in | `client reservation list/show/set/clear`, `client block/unblock/reconnect`, `client metadata list/show/set`, `switch port list/set/reset`, `switch port-profile list/show/create/update/delete`, `route static list/show/create/update/delete`, `route traffic list/show/create/update/delete`, `port-forward list/show/create/update/delete`, `nat list/show/create/update/delete`, `ap-group list/show/create/update/delete`, `dhcp-option list/show/create/update/delete`, `network dhcp-option list/set/clear`, `device radio list/set`, `device config show/set`, `device firmware list/upgrade`, `wan config list/show/update`, `vpn config list/show/create/update/delete`, `radius config list/show/create/update/delete`, `radius user list/show/create/update/delete`, `threat show/set`, `country-block show/set`, `backup list/create/delete/restore`, `backup schedule show/set`, `admin role list/set/revoke`, `alerts show/set`, `syslog show/set` |
 
 Unimplemented operations exit 1 with `NOT_IMPLEMENTED` before network access.
 At the current head every catalogue entry reports `implemented`.

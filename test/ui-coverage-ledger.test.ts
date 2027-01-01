@@ -138,3 +138,13 @@ test('UI coverage ledger records all fifteen settings of the scope decision as b
     assert.equal(byId.get(id)?.surface, 'internal', id);
   }
 });
+
+test('the README command table names every opt-in internal command', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const row = readme.split('\n').find(line => line.startsWith('| Unofficial, opt-in |'))!;
+  const listed = [...row.matchAll(/`([^`]+)`/g)].flatMap(match => {
+    const words = match[1]!.split(' ');
+    return words.pop()!.split('/').map(action => [...words, action].join(' '));
+  });
+  assert.deepEqual(listed.sort(), internalCatalogue.map(entry => entry.command).sort());
+});

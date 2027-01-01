@@ -240,11 +240,17 @@
         },
         "wan_dns1": {
           "type": "string",
-          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            ""
+          ]
         },
         "wan_dns2": {
           "type": "string",
-          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            ""
+          ]
         },
         "wan_vlan_enabled": {
           "type": "boolean"
@@ -303,7 +309,7 @@
         },
         "ip_subnet": {
           "type": "string",
-          "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}/\\d{1,2}$"
+          "format": "ipv4-subnet"
         },
         "local_port": {
           "type": "integer",
@@ -319,22 +325,34 @@
         },
         "dhcpd_start": {
           "type": "string",
-          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            ""
+          ]
         },
         "dhcpd_stop": {
           "type": "string",
-          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            ""
+          ]
         },
         "dhcpd_dns_enabled": {
           "type": "boolean"
         },
         "dhcpd_dns_1": {
           "type": "string",
-          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            ""
+          ]
         },
         "dhcpd_dns_2": {
           "type": "string",
-          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            ""
+          ]
         },
         "vpn_client_default_route": {
           "type": "boolean"
@@ -346,7 +364,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}/\\d{1,2}$"
+            "format": "ipv4-subnet"
           }
         },
         "wireguard_interface": {
@@ -355,7 +373,10 @@
         },
         "wireguard_local_wan_ip": {
           "type": "string",
-          "pattern": "^any$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            "any"
+          ]
         },
         "wireguard_public_key": {
           "type": "string",
@@ -414,7 +435,10 @@
         },
         "openvpn_local_wan_ip": {
           "type": "string",
-          "pattern": "^any$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            "any"
+          ]
         },
         "openvpn_local_port": {
           "type": "integer",
@@ -472,7 +496,10 @@
         },
         "ipsec_local_ip": {
           "type": "string",
-          "pattern": "^any$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            "any"
+          ]
         },
         "ipsec_peer_ip": {
           "type": "string",
@@ -543,7 +570,10 @@
         },
         "l2tp_local_wan_ip": {
           "type": "string",
-          "pattern": "^any$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            "any"
+          ]
         },
         "l2tp_allow_weak_ciphers": {
           "type": "boolean"
@@ -846,7 +876,10 @@
         },
         "ip": {
           "type": "string",
-          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+          "format": "ipv4",
+          "allow": [
+            ""
+          ]
         },
         "port": {
           "type": "integer",

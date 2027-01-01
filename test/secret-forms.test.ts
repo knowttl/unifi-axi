@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { hideSecrets } from '../dist/internal-context.js';
 import { Redactor } from '../dist/security.js';
 
 // The stored API key in every percent-escape case, and the secrets notice for
@@ -90,4 +91,12 @@ test('a hosted run without the switch keeps the earlier notice, which only a hid
     assert.deepEqual(redactor.payload({ password: value }), { password: '[REDACTED]' });
     assert.equal(redactor.vendorSecretsHidden, notice);
   }
+});
+
+test('an undefined value under a secret field name is not reported as a hidden secret', () => {
+  const redactor = new Redactor();
+  const hidden = hideSecrets({ x_secret: undefined, password: undefined }) as Record<string, unknown>;
+  assert.deepEqual(hidden, { x_secret: undefined, password: undefined });
+  redactor.payload(hidden);
+  assert.equal(redactor.vendorSecretsHidden, false);
 });

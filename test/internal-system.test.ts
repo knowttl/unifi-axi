@@ -36,6 +36,8 @@ interface Options {
   dropMutation?: boolean;
   // Accepts a firmware upgrade without finishing it.
   slowUpgrade?: boolean;
+  // Values that no output may hold.
+  hidden?: string[];
 }
 
 async function createController(t: TestContext, options: Options = {}) {
@@ -108,7 +110,7 @@ async function createController(t: TestContext, options: Options = {}) {
     return v2 ? send(200, rows[index]) : ok([rows[index]]);
   }
 
-  const controller = await start(t, route, { version: options.version, hidden: secrets });
+  const controller = await start(t, route, { version: options.version, hidden: options.hidden ?? secrets });
   controller.writeConfig(allowAll);
   return { records, networks, devices, settings, backups, admins, mutations, state, ...controller };
 }
@@ -440,4 +442,56 @@ test('an interrupted new change reports an unknown outcome and is never sent aga
     }
     assert.equal(fx.mutations.length, 1, args.join(' '));
   }
+});
+
+test('WAN, VPN and syslog addresses refuse out of range octets and keep their empty and any values', async t => {
+  const fx = await createController(t);
+  const changes: [string[], string, string[]][] = [
+    [['wan', 'config', 'update', '--id', wan], 'wan_dns1', ['', '203.0.113.5']],
+    [['vpn', 'config', 'update', '--id', vpn], 'ipsec_local_ip', ['any', '203.0.113.5']],
+    [['vpn', 'config', 'update', '--id', vpn], 'dhcpd_start', ['', '203.0.113.5']],
+    [['syslog', 'set'], 'ip', ['', '203.0.113.5']],
+  ];
+  for (const [words, field, accepted] of changes) {
+    for (const value of ['203.0.113.256', '999.999.999.999']) {
+      assert.equal(errorCode(await fx.run([...words, ...fx.body({ [field]: value })], 1)), 'INVALID_ARGUMENT', `${field} ${value}`);
+    }
+    for (const value of accepted) await fx.preview([...words, ...fx.body({ [field]: value })]);
+  }
+  assert.equal(fx.mutations.length, 0);
+});
+
+test('with showSecrets on, reads reveal vendor secrets while previews and receipts stay redacted', async t => {
+  // The harness refuses any output that holds a listed value.
+  const hidden = [...secrets];
+  const fx = await createController(t, { hidden });
+  fx.writeConfig({ ...allowAll, showSecrets: true });
+  const changes = [
+    { words: ['radius', 'config'], path: '/rest/radiusprofile', field: 'auth_servers', stored: 'synthetic-radius-old',
+      value: [{ ip: '192.168.10.9', x_secret: 'synthetic-radius-new' }] },
+    { words: ['radius', 'user'], path: '/rest/account', field: loginField, stored: 'synthetic-login-old', value: 'synthetic-login-new' },
+    { words: ['wan', 'config'], path: '/rest/networkconf', id: wan, field: lineField, stored: 'synthetic-line-old', value: 'synthetic-line-new' },
+    { words: ['vpn', 'config'], path: '/rest/networkconf', id: vpn, field: 'x_wireguard_private_key', stored: 'synthetic-tunnel-key',
+      value: 'synthetic-tunnel-new' },
+  ].map(change => ({ ...change, id: change.id ?? String(fx.records.get(change.path)![0]!._id) }));
+
+  hidden.length = 0;
+  for (const { words, id, field, stored } of changes) {
+    for (const args of [[...words, 'list'], [...words, 'show', '--id', id]]) {
+      const read = await fx.run(args);
+      assert.equal(JSON.stringify(read).includes(stored), true, `${args.join(' ')} ${field}`);
+      assert.equal(read.secrets, undefined, args.join(' '));
+    }
+  }
+
+  hidden.push(...secrets);
+  for (const [index, { words, id, field, value }] of changes.entries()) {
+    const args = [...words, 'update', '--id', id, ...fx.body({ [field]: value })];
+    const preview = await fx.preview(args);
+    for (const side of ['body', 'currentState']) assert.match(JSON.stringify(preview[side]), /\[REDACTED\]/, `${words.join(' ')} ${side}`);
+    assert.equal(outcome(await fx.run(fx.execute(args, preview.confirmation, `req-shown-${index}`))), 'verified', words.join(' '));
+    await fx.run(['write', 'show', '--request-id', `req-shown-${index}`]);
+    await fx.run(['write', 'reconcile', '--request-id', `req-shown-${index}`]);
+  }
+  assert.equal(fx.mutations.length, changes.length);
 });

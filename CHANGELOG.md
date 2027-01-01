@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.1](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.3.0...unifi-axi-v0.3.1) (2027-01-01)
+
+
+### Features
+
+* manage clients, switch ports, routes and port forwarding over the opt-in internal API ([#93](https://github.com/knowttl/unifi-axi/issues/93)) ([0acf363](https://github.com/knowttl/unifi-axi/commit/0acf363be894f45cab442a2bc7b298e622aafedd))
+* manage the remaining UniFi settings over the opt-in internal API ([#96](https://github.com/knowttl/unifi-axi/issues/96)) ([6e34621](https://github.com/knowttl/unifi-axi/commit/6e34621dbf44567609aa4c51edd6f5d2adec25a0))
+
+
+### Bug Fixes
+
+* apply the shared address and format checks everywhere ([#98](https://github.com/knowttl/unifi-axi/issues/98)) ([402f0ba](https://github.com/knowttl/unifi-axi/commit/402f0ba5b7c6c4f061f94f86e2cd6f81903f2d6c))
+* refuse invalid addresses and keep secret handling as documented ([#97](https://github.com/knowttl/unifi-axi/issues/97)) ([8075169](https://github.com/knowttl/unifi-axi/commit/80751690aac230ad2fe35a497bc4d378728e96b0))
+* report real route and NAT outcomes and refuse new invalid values ([#95](https://github.com/knowttl/unifi-axi/issues/95)) ([57276ce](https://github.com/knowttl/unifi-axi/commit/57276cebe6f6acb2c2b5ea3bce12a649a19cd5a5))
+
 ## [0.3.0](https://github.com/knowttl/unifi-axi/compare/unifi-axi-v0.2.3...unifi-axi-v0.3.0) (2026-12-25)
 
 

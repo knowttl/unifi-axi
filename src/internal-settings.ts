@@ -57,13 +57,23 @@ function recordId(value: string | undefined): string {
   return value.toLowerCase();
 }
 
-function ports(value: unknown, field: string): void {
+// Reports a broken rule with the fields it reads, so that a change answers only for the rules it touches.
+type Report = (fields: string[], message: string) => void;
+
+function ports(value: unknown, field: string, report: Report, key = field): void {
   const valid = typeof value === 'string' && value.split(',').every(range => {
     const match = /^(\d{1,5})(?:-(\d{1,5}))?$/.exec(range);
     const low = Number(match?.[1]), high = Number(match?.[2] ?? match?.[1]);
     return match !== null && low >= 1 && high <= 65535 && low <= high;
   });
-  if (!valid) invalid(`${field} must be ports or low-high ranges from 1 to 65535, separated by commas.`);
+  if (!valid) report([key], `${field} must be ports or low-high ranges from 1 to 65535, separated by commas.`);
+}
+
+// The address family of a well-formed CIDR subnet, or 0.
+function cidrFamily(value: string): number {
+  const [address = '', prefix = '', ...extra] = value.split('/');
+  const family = address.includes('%') ? 0 : isIP(address);
+  return !extra.length && /^\d{1,3}$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128) ? family : 0;
 }
 
 interface Resource {
@@ -75,68 +85,80 @@ interface Resource {
   defaults: Row;
   // Fills the fields the controller stores on every entry of a supplied nested value.
   normalize: (changes: Row) => Row;
-  check: (record: Row) => void;
+  // The controller may leave a field that holds its default out of a stored record.
+  omitsDefaults?: boolean;
+  check: (record: Row, report: Report) => void;
 }
 
 const natFilter = (filter: unknown): Row => ({ invert_address: false, invert_port: false, firewall_group_ids: [], ...filter as Row });
-const withPorts = (entries: unknown) => list(entries).map(entry => ({ ports: [], port_ranges: [], ...entry }));
+const withPorts = (entries: unknown) => Array.isArray(entries) ? entries.map(entry => ({ ports: [], port_ranges: [], ...entry as Row })) : entries;
 const selectorsByTarget: Record<string, string[]> = {
   DOMAIN: ['domains'], IP: ['ip_addresses', 'ip_ranges'], REGION: ['regions'], INTERNET: [],
 };
 
-function checkStaticRoute(route: Row): void {
-  const [address, prefix] = String(route['static-route_network'] ?? '').split('/');
-  const family = isIP(address ?? '');
-  if (!family || !/^\d{1,3}$/.test(prefix ?? '') || Number(prefix) > (family === 4 ? 32 : 128)) invalid('static-route_network must be a CIDR subnet.');
+function checkStaticRoute(route: Row, report: Report): void {
+  if (!cidrFamily(String(route['static-route_network'] ?? ''))) report(['static-route_network'], 'static-route_network must be a CIDR subnet.');
   const type = route['static-route_type'];
-  if (type === 'nexthop-route' && !isIP(String(route['static-route_nexthop'] ?? ''))) invalid('nexthop-route needs a static-route_nexthop IP address.');
-  if (type === 'interface-route' && !route['static-route_interface']) invalid('interface-route needs static-route_interface.');
+  if (type === 'nexthop-route' && !isIP(String(route['static-route_nexthop'] ?? ''))) {
+    report(['static-route_type', 'static-route_nexthop'], 'nexthop-route needs a static-route_nexthop IP address.');
+  }
+  if (type === 'interface-route' && !route['static-route_interface']) {
+    report(['static-route_type', 'static-route_interface'], 'interface-route needs static-route_interface.');
+  }
 }
 
-function checkTrafficRoute(route: Row): void {
+function checkTrafficRoute(route: Row, report: Report): void {
   const allowed = selectorsByTarget[String(route.matching_target)] ?? [];
   for (const selector of ['domains', 'ip_addresses', 'ip_ranges', 'regions']) {
-    if (!allowed.includes(selector) && list(route[selector]).length) invalid(`matching_target ${String(route.matching_target)} does not accept ${selector}.`);
+    if (!allowed.includes(selector) && list(route[selector]).length) {
+      report(['matching_target', selector], `matching_target ${String(route.matching_target)} does not accept ${selector}.`);
+    }
   }
   if (allowed.length && !allowed.some(selector => list(route[selector]).length)) {
-    invalid(`matching_target ${String(route.matching_target)} needs ${allowed.join(' or ')}.`);
+    report(['matching_target', ...allowed], `matching_target ${String(route.matching_target)} needs ${allowed.join(' or ')}.`);
   }
   for (const entry of list(route.ip_addresses)) {
-    const family = isIP(String(entry.ip_or_subnet).split('/')[0]!);
-    if (entry.ip_version !== `v${family}`) invalid('Each ip_addresses entry needs a valid address or subnet and a matching ip_version (v4 or v6).');
+    const address = String(entry?.ip_or_subnet);
+    const family = address.includes('/') ? cidrFamily(address) : isIP(address);
+    if (!family || entry?.ip_version !== `v${family}`) {
+      report(['ip_addresses'], 'Each ip_addresses entry needs a valid address or subnet and a matching ip_version (v4 or v6).');
+    }
   }
   for (const entry of list(route.ip_ranges)) {
-    if (entry.ip_version !== `v${isIP(String(entry.ip_start))}` || entry.ip_version !== `v${isIP(String(entry.ip_stop))}`) {
-      invalid('Each ip_ranges entry needs valid addresses and a matching ip_version (v4 or v6).');
+    if (entry?.ip_version !== `v${isIP(String(entry?.ip_start))}` || entry?.ip_version !== `v${isIP(String(entry?.ip_stop))}`) {
+      report(['ip_ranges'], 'Each ip_ranges entry needs valid addresses and a matching ip_version (v4 or v6).');
     }
   }
   const targets = list(route.target_devices);
-  if (!targets.length) invalid('target_devices must name at least one client, network or ALL_CLIENTS.');
+  if (!targets.length) report(['target_devices'], 'target_devices must name at least one client, network or ALL_CLIENTS.');
   for (const target of targets) {
-    const needs = target.type === 'CLIENT' ? 'client_mac' : target.type === 'NETWORK' ? 'network_id' : undefined;
-    if (needs ? !target[needs] || Object.keys(target).length !== 2 : targets.length !== 1 || Object.keys(target).length !== 1) {
-      invalid('CLIENT targets need only client_mac, NETWORK targets need only network_id, and ALL_CLIENTS must be alone.');
+    const needs = target?.type === 'CLIENT' ? 'client_mac' : target?.type === 'NETWORK' ? 'network_id' : undefined;
+    const keys = Object.keys(target ?? {}).length;
+    if (needs ? !target[needs] || keys !== 2 : targets.length !== 1 || keys !== 1) {
+      report(['target_devices'], 'CLIENT targets need only client_mac, NETWORK targets need only network_id, and ALL_CLIENTS must be alone.');
     }
   }
 }
 
-function checkNatRule(rule: Row): void {
+function checkNatRule(rule: Row, report: Report): void {
   const required = { DNAT: ['in_interface', 'ip_address'], SNAT: ['out_interface', 'ip_address'], MASQUERADE: ['out_interface'] }[String(rule.type)] ?? [];
-  for (const key of required) if (!rule[key]) invalid(`A ${String(rule.type)} rule needs ${key}.`);
-  if (rule.type === 'MASQUERADE' && (rule.ip_address || rule.port)) invalid('A MASQUERADE rule takes no ip_address or port.');
-  if (rule.type === 'DNAT' && ((rule.destination_filter as Row | undefined)?.filter_type ?? 'NONE') === 'NONE') {
-    invalid('A DNAT rule needs a destination_filter other than NONE.');
+  for (const key of required) if (!rule[key]) report(['type', key], `A ${String(rule.type)} rule needs ${key}.`);
+  for (const key of ['ip_address', 'port']) {
+    if (rule.type === 'MASQUERADE' && rule[key]) report(['type', key], 'A MASQUERADE rule takes no ip_address or port.');
   }
-  if (rule.port !== undefined) ports(rule.port, 'port');
+  if (rule.type === 'DNAT' && ((rule.destination_filter as Row | undefined)?.filter_type ?? 'NONE') === 'NONE') {
+    report(['type', 'destination_filter'], 'A DNAT rule needs a destination_filter other than NONE.');
+  }
+  if (rule.port !== undefined) ports(rule.port, 'port', report);
   for (const side of ['source_filter', 'destination_filter']) {
     const filter = rule[side] as Row | undefined;
     if (!filter) continue;
     const selectors = { ADDRESS_AND_PORT: ['address', 'port'], FIREWALL_GROUPS: ['firewall_group_ids'], NETWORK_CONF: ['network_conf_id'] }[String(filter.filter_type)] ?? [];
     const set = ['address', 'port', 'firewall_group_ids', 'network_conf_id'].filter(key => Array.isArray(filter[key]) ? list(filter[key]).length : filter[key]);
-    if (selectors.length && !selectors.some(key => set.includes(key))) invalid(`${side} needs ${selectors.join(' or ')}.`);
+    if (selectors.length && !selectors.some(key => set.includes(key))) report([side], `${side} needs ${selectors.join(' or ')}.`);
     const extra = set.find(key => !selectors.includes(key));
-    if (extra) invalid(`${side}.${extra} does not apply to filter_type ${String(filter.filter_type)}.`);
-    if (filter.port !== undefined) ports(filter.port, `${side}.port`);
+    if (extra) report([side], `${side}.${extra} does not apply to filter_type ${String(filter.filter_type)}.`);
+    if (filter.port !== undefined) ports(filter.port, `${side}.port`, report, side);
   }
 }
 
@@ -158,12 +180,12 @@ const resources: Record<string, Resource> = {
       ...(changes.domains ? { domains: withPorts(changes.domains) } : {}),
       ...(changes.ip_addresses ? { ip_addresses: withPorts(changes.ip_addresses) } : {}),
     }),
-    check: checkTrafficRoute,
+    omitsDefaults: true, check: checkTrafficRoute,
   },
   'port-forward': {
     label: 'port forward', surface: 'v1', path: '/rest/portforward', schema: 'portForward', nameKey: 'name',
     defaults: { enabled: true, proto: 'tcp_udp', pfwd_interface: 'wan', src: 'any', log: false }, normalize: unchanged,
-    check: rule => { ports(rule.dst_port, 'dst_port'); ports(rule.fwd_port, 'fwd_port'); },
+    check: (rule, report) => { ports(rule.dst_port, 'dst_port', report); ports(rule.fwd_port, 'fwd_port', report); },
   },
   nat: {
     label: 'NAT rule', surface: 'v2', path: '/nat', schema: 'natRule', nameKey: 'description',
@@ -176,9 +198,13 @@ const resources: Record<string, Resource> = {
       ...(changes.source_filter ? { source_filter: natFilter(changes.source_filter) } : {}),
       ...(changes.destination_filter ? { destination_filter: natFilter(changes.destination_filter) } : {}),
     }),
-    check: checkNatRule,
+    omitsDefaults: true, check: checkNatRule,
   },
 };
+
+// A stored record as it compares with a request, with the defaults the controller left out filled in.
+const complete = (resource: Resource, record: Row): Row =>
+  resource.omitsDefaults ? resource.normalize({ ...resource.defaults, ...record }) : record;
 
 async function fetchRecords(ctx: InternalContext, siteReference: string, resource: Resource): Promise<(Row & { _id: string })[]> {
   const payload = await readInternalJson(ctx.selected.profile, ctx.secret, siteReference, resource.path, undefined, ctx.peer, resource.surface);
@@ -304,14 +330,11 @@ async function planSwitchPort(ctx: InternalContext, operation: InternalOperation
     noop: existing !== undefined && changesNothing(changes, existing) };
 }
 
-// Refuses only what the change introduces, so a stored record of a shape these checks do not know stays editable.
-function checkChange(resource: Resource, current: Row, merged: Row): void {
-  try {
-    resource.check(merged);
-  } catch (error) {
-    try { resource.check(current); } catch { return; }
-    throw error;
-  }
+// Refuses only a broken rule that reads a field the change alters, so a stored record of a shape these checks do not know stays editable.
+function checkChange(resource: Resource, changes: Row, stored: Row, merged: Row): void {
+  resource.check(merged, (fields, message) => {
+    if (fields.some(field => field in changes && !same(changes[field], stored[field]))) invalid(message);
+  });
 }
 
 async function planRecord(ctx: InternalContext, operation: InternalOperation, site: ResolvedSite, input: Row): Promise<Planned> {
@@ -323,8 +346,8 @@ async function planRecord(ctx: InternalContext, operation: InternalOperation, si
     const missing = settingsSchema(ctx.version, resource.schema).createRequired!.filter(key => changes[key] === undefined);
     if (missing.length) invalid(`Request body needs ${missing.join(', ')}.`);
     const desired = resource.normalize({ ...resource.defaults, ...changes });
-    resource.check(desired);
-    const identical = records.find(record => changesNothing(desired, record));
+    resource.check(desired, (_, message) => invalid(message));
+    const identical = records.find(record => changesNothing(desired, complete(resource, record)));
     const shared = { method: 'POST' as const, surface, subpath: resource.path };
     if (identical) {
       return { ...shared, target: identical._id.toLowerCase(), body: desired, state: { existing: identical }, projection: desired, noop: true };
@@ -354,8 +377,9 @@ async function planRecord(ctx: InternalContext, operation: InternalOperation, si
     invalid('matching_target cannot change. Delete the route and create another.');
   }
   const merged = { ...current, ...changes };
-  checkChange(resource, current, merged);
-  return { ...shared, method: 'PUT', body: merged, projection: changes, noop: changesNothing(changes, current) };
+  const stored = complete(resource, current);
+  checkChange(resource, changes, stored, merged);
+  return { ...shared, method: 'PUT', body: merged, projection: changes, noop: changesNothing(changes, stored) };
 }
 
 function operationFor(id: string): InternalOperation {
@@ -393,7 +417,8 @@ function acknowledge(ctx: InternalContext, operation: InternalOperation, respons
     if (typeof id !== 'string' || !objectIdPattern.test(id)) mismatch();
     return id.toLowerCase();
   }
-  if (operation.action !== 'delete' && typeof id === 'string' && id.toLowerCase() !== record.target) mismatch();
+  // A v1 update must return the record it changed. A v2 update may answer with no body.
+  if (operation.action !== 'delete' && (surface === 'v1' || typeof id === 'string') && String(id).toLowerCase() !== record.target) mismatch();
   return record.target;
 }
 
@@ -413,9 +438,10 @@ async function verify(ctx: InternalContext, siteReference: string, record: Inten
     const entry = device.port_overrides?.find(row => row.port_idx === record.switchPort!.port);
     return operation.action === 'reset' ? !entry : entry !== undefined && matches(entry);
   }
-  const records = await fetchRecords(ctx, siteReference, resources[operation.resource!]!);
+  const resource = resources[operation.resource!]!;
+  const records = await fetchRecords(ctx, siteReference, resource);
   const current = findRecord(records, record.target!);
-  return operation.action === 'delete' ? !current : current !== undefined && matches(current);
+  return operation.action === 'delete' ? !current : current !== undefined && matches(complete(resource, current));
 }
 
 export const internalSettingsKind: ChangeKind = {

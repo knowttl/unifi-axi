@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { application, sites } from './application.js';
-import { internalVersions, type InternalOperation } from './internal-catalogue.js';
+import { internalVersions, namedOperations, type InternalOperation } from './internal-catalogue.js';
 import internalSchema11161 from './internal-schemas-11.1.61.json' with { type: 'json' };
 import { PrivateFiles } from './private-file.js';
 import { internalApiEnabled, internalWriteAllowed, Profiles, type Selection } from './profiles.js';
-import { ToolError, type Redactor } from './security.js';
+import { hideVendorSecret, secretKeyPattern, ToolError, type Redactor } from './security.js';
 import { assertSafeSiteReference, readInternalJson, UpstreamError, type InternalSurface, type PeerIdentity } from './transport.js';
 import type { Intent } from './write-journal.js';
 import { digest } from './write-journal.js';
@@ -147,6 +147,14 @@ export function cleanControllerText(value: string, redactor: Redactor, maxLength
   return String(redactor.payload(value)).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, maxLength);
 }
 
+// The controller returns VPN keys, RADIUS secrets and passwords in ordinary records.
+export function hideSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(hideSecrets);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+    [key, secretKeyPattern.test(key) && item !== '' && item !== null && typeof item !== 'boolean' ? hideVendorSecret() : hideSecrets(item)]));
+}
+
 export function getSchemaBundle(version: string): { bundle: InternalSchemaBundle; schemaHash: string } {
   const bundle = schemaBundles[version];
   const schemaHash = schemaHashes[version];
@@ -185,8 +193,9 @@ export function requireInternalEnabled(selected: Selection): void {
 export function requireInternalWritePolicy(selected: Selection, grants: string[]): void {
   requireInternalEnabled(selected);
   if (!internalWriteAllowed(selected.profile, grants)) {
+    const named = grants.filter(grant => namedOperations.has(grant));
     throw new ToolError('WRITE_DENIED',
-      `Internal writes are refused by UNIFI_AXI_READ_ONLY, by internalApi.allowWrites: false or writes.allowWrites: false, by an operations list without ${grants.join(', ')}, or in hosted execution without internalApi.allowWrites: true and an internalApi.operations list.`);
+      `Internal writes are refused by UNIFI_AXI_READ_ONLY, by internalApi.allowWrites: false or writes.allowWrites: false, by an operations list without ${grants.join(', ')}, or in hosted execution without internalApi.allowWrites: true and an internalApi.operations list.${named.length ? ` ${named.join(', ')} is hard to undo, so internalApi.operations must name it.` : ''}`);
   }
 }
 
@@ -303,6 +312,8 @@ export interface InternalChange {
   site: ResolvedSite;
   target: string | null;
   body: Record<string, unknown> | undefined;
+  // Bytes to send in place of the JSON body, which then only describes them.
+  upload?: { contentType: string; data: Buffer };
   // The controller state the confirmation covers. A change to it after the preview refuses the write.
   state: unknown;
   binding: string;
@@ -320,4 +331,6 @@ export interface ChangeKind {
   acknowledge(ctx: InternalContext, operation: InternalOperation, response: unknown, record: Intent): string | null;
   // Whether a controller read shows the change.
   verify(ctx: InternalContext, siteReference: string, record: Intent): Promise<boolean>;
+  // Reply fields the caller needs once. They are never journaled.
+  result?(operation: InternalOperation, response: unknown): Record<string, unknown>;
 }

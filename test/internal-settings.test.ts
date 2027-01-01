@@ -1,55 +1,17 @@
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { spawn, spawnSync } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
-import { once } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:https';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { decode } from '@toon-format/toon';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
 import examples from './fixtures/internal-settings.json' with { type: 'json' };
+import { errorCode, internalHarness, outcome, type Row, type Send, type Request } from './internal-harness.ts';
 
 // The controller is a local stand-in that serves the examples in test/fixtures/internal-settings.json.
-const root = fileURLToPath(new URL('..', import.meta.url));
-const bin = join(root, 'dist', 'bin.js');
-const siteUuid = '9361553d-e20d-45b8-a516-6948ab010011';
-const envKeyName = 'UNIFI_AXI_TEST_INTERNAL_KEY';
-const stubValue = 'synthetic-internal-value-999';
+const start = internalHarness();
 const switchMac = 'aa:bb:cc:00:00:10';
 const laptop = 'aa:bb:cc:dd:ee:02';
 const nas = 'aa:bb:cc:dd:ee:01';
 const collections = Object.entries(examples.records) as [string, Collection][];
 
-type Row = Record<string, unknown>;
 interface Collection { command: string; existing: Row; builtIn?: Row; create: Row; update: Row }
-
-let temporary: string;
-let key: Buffer;
-let cert: string;
-let fingerprint: string;
-
-before(() => {
-  const build = spawnSync('pnpm', ['build'], { cwd: root, encoding: 'utf8', timeout: 60_000 });
-  assert.ifError(build.error);
-  assert.equal(build.status, 0, `${build.stdout}\n${build.stderr}`);
-  temporary = mkdtempSync(join(tmpdir(), 'unifi-internal-set-'));
-  chmodSync(temporary, 0o700);
-  const result = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-    '-keyout', 'server.key', '-out', 'server.crt', '-days', '1', '-subj', '/CN=localhost',
-    '-addext', 'subjectAltName=DNS:localhost'], { cwd: temporary, encoding: 'utf8' });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  key = readFileSync(join(temporary, 'server.key'));
-  cert = readFileSync(join(temporary, 'server.crt'), 'utf8');
-  fingerprint = new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase();
-});
-
-after(() => {
-  if (temporary) rmSync(temporary, { recursive: true, force: true });
-});
 
 interface Options {
   version?: string;
@@ -73,147 +35,70 @@ function omitDefaulted(value: unknown): unknown {
     .map(([name, held]) => [name, omitDefaulted(held)]));
 }
 
-async function createController(t: test.TestContext, options: Options = {}) {
+async function createController(t: TestContext, options: Options = {}) {
   const users = structuredClone(examples.users) as Row[];
   const devices = structuredClone(examples.devices) as Row[];
   const stored = (path: string, row: Row) => options.omitDefaults && !path.startsWith('/rest/') ? omitDefaulted(row) as Row : row;
   const records = new Map(collections.map(([path, entry]) =>
     [path, structuredClone([entry.existing, ...(entry.builtIn ? [entry.builtIn] : [])]).map(row => stored(path, row))]));
   const mutations: { method: string; path: string; body: Row | null }[] = [];
-  const internalRequests: string[] = [];
   const state = { onRead: undefined as ((subpath: string) => void) | undefined };
   let nextId = 1;
 
-  const server = createServer({ key, cert }, (request, response) => {
-    const chunks: Buffer[] = [];
-    request.on('data', (chunk: Buffer) => chunks.push(chunk));
-    request.on('end', () => {
-      const text = Buffer.concat(chunks).toString('utf8');
-      const path = new URL(request.url!, 'https://localhost').pathname;
-      const send = (status: number, payload?: unknown) => {
-        response.statusCode = status;
-        response.setHeader('content-type', 'application/json');
-        response.end(payload === undefined ? undefined : JSON.stringify(payload));
-      };
-      const ok = (data: unknown[]) => send(200, { meta: { rc: 'ok' }, data });
-      const updated = (row: Row) => ok(options.emptyUpdateReply && request.method === 'PUT' ? [] : [row]);
-      assert.equal(request.headers['x-api-key'], stubValue);
-      if (path === '/proxy/network/integration/v1/info') return send(200, { applicationVersion: options.version ?? '11.1.61' });
-      if (path === '/proxy/network/integration/v1/sites') {
-        return send(200, { offset: 0, limit: 25, count: 1, totalCount: 1, data: [{ id: siteUuid, internalReference: 'default', name: 'Default' }] });
-      }
-      internalRequests.push(path);
-      const v2 = path.startsWith('/proxy/network/v2/api/site/default/');
-      const subpath = path.replace(v2 ? '/proxy/network/v2/api/site/default' : '/proxy/network/api/s/default', '');
-      const method = request.method!;
-      const body = text ? JSON.parse(text) as Row : null;
-      if (method === 'GET') state.onRead?.(subpath);
-      else {
-        mutations.push({ method, path: subpath, body });
-        if (options.dropMutation) return void response.destroy();
-        if (options.failMutationStatus) return send(options.failMutationStatus, { meta: { rc: 'error', msg: 'api.err.Invalid' }, data: [] });
-      }
+  function route({ method, v2, subpath, body }: Request, send: Send): void {
+    const ok = (data: unknown[]) => send(200, { meta: { rc: 'ok' }, data });
+    const updated = (row: Row) => ok(options.emptyUpdateReply && method === 'PUT' ? [] : [row]);
+    if (method === 'GET') state.onRead?.(subpath);
+    else {
+      mutations.push({ method, path: subpath, body });
+      // Status 0 interrupts the connection.
+      if (options.dropMutation) return send(0);
+      if (options.failMutationStatus) return send(options.failMutationStatus, { meta: { rc: 'error', msg: 'api.err.Invalid' }, data: [] });
+    }
 
-      if (subpath === '/cmd/stamgr') {
-        const user = users.find(row => row.mac === body!.mac)!;
-        if (body!.cmd !== 'kick-sta') user.blocked = body!.cmd === 'block-sta';
-        return ok([]);
-      }
-      if (subpath === '/rest/user' && method === 'GET') return ok(users);
-      if (subpath.startsWith('/rest/user/')) {
-        const user = users.find(row => row._id === subpath.slice('/rest/user/'.length))!;
-        if (method === 'PUT') Object.assign(user, body);
-        return updated(user);
-      }
-      if (subpath.startsWith('/stat/device/')) return ok(devices.filter(row => row.mac === subpath.slice('/stat/device/'.length)));
-      if (subpath.startsWith('/rest/device/')) {
-        const device = devices.find(row => row._id === subpath.slice('/rest/device/'.length))!;
-        Object.assign(device, body);
-        return updated(device);
-      }
-
-      const collection = [...records.keys()].find(prefix => subpath === prefix || subpath.startsWith(`${prefix}/`));
-      if (!collection || v2 !== !collection.startsWith('/rest/')) return send(404, { message: 'Not found' });
-      const rows = records.get(collection)!;
-      const id = subpath.slice(collection.length + 1);
-      const index = rows.findIndex(row => row._id === id);
-      if (method === 'GET') return v2 ? send(200, rows) : ok(rows);
-      if (method === 'POST') {
-        const created = stored(collection, { ...body, _id: `66000000000000000000000${nextId++}` });
-        rows.push(created);
-        return v2 ? send(201, created) : ok([created]);
-      }
-      if (index < 0) return send(404, { message: 'Not found' });
-      if (method === 'DELETE') {
-        rows.splice(index, 1);
-        return v2 ? send(204) : ok([]);
-      }
-      rows[index] = stored(collection, v2 ? { ...body } : { ...rows[index], ...body });
-      return v2 ? send(200) : updated(rows[index]!);
-    });
-  });
-
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => server.close());
-  const dir = mkdtempSync(join(temporary, 'case-'));
-  chmodSync(dir, 0o700);
-  const configPath = join(dir, 'config.json');
-  mkdirSync(join(dir, 'journal'), { mode: 0o700 });
-  const profile = {
-    origin: `https://localhost:${(server.address() as AddressInfo).port}`,
-    apiKey: { env: envKeyName },
-    siteId: siteUuid,
-    tls: { trustedCertificatePem: cert, peerFingerprintSha256: fingerprint, connectAddress: '127.0.0.1' },
-  };
-  function writeConfig(settings: Row = { internalApi: { enabled: true } }) {
-    writeFileSync(configPath, JSON.stringify({ version: 1, defaultProfile: 'lab', profiles: { lab: { ...profile, ...settings } } }), { mode: 0o600 });
+  if (subpath === '/cmd/stamgr') {
+    const user = users.find(row => row.mac === body!.mac)!;
+    if (body!.cmd !== 'kick-sta') user.blocked = body!.cmd === 'block-sta';
+    return ok([]);
   }
-  writeConfig();
-  let bodies = 0;
-
-  async function run(args: string[], expectedCode = 0, extraEnv: Record<string, string> = {}): Promise<Row> {
-    const child = spawn(process.execPath, [bin, ...args], {
-      cwd: dir,
-      env: { ...process.env, HOME: dir, XDG_CONFIG_HOME: dir, XDG_STATE_HOME: dir, UNIFI_AXI_CONFIG: configPath,
-        UNIFI_AXI_WRITE_LOG: join(dir, 'journal'), [envKeyName]: stubValue, ...extraEnv },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 15_000,
-    });
-    let stdout = '', stderr = '';
-    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
-    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-    const [status] = await once(child, 'close');
-    assert.equal(stderr, '', `${args.join(' ')}\n${stderr}`);
-    assert.equal(status, expectedCode, `${args.join(' ')}\n${stdout}`);
-    assert.equal(stdout.includes(stubValue), false, 'API key must be redacted');
-    assert.equal(stdout.includes('synthetic-device-secret'), false, 'Device secrets must never be printed');
-    return decode(stdout) as Row;
+  if (subpath === '/rest/user' && method === 'GET') return ok(users);
+  if (subpath.startsWith('/rest/user/')) {
+    const user = users.find(row => row._id === subpath.slice('/rest/user/'.length))!;
+    if (method === 'PUT') Object.assign(user, body);
+    return updated(user);
+  }
+  if (subpath.startsWith('/stat/device/')) return ok(devices.filter(row => row.mac === subpath.slice('/stat/device/'.length)));
+  if (subpath.startsWith('/rest/device/')) {
+    const device = devices.find(row => row._id === subpath.slice('/rest/device/'.length))!;
+    Object.assign(device, body);
+    return updated(device);
   }
 
-  function body(value: unknown): string[] {
-    const file = join(dir, `body-${bodies++}.json`);
-    writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
-    return ['--body-file', file];
+  const collection = [...records.keys()].find(prefix => subpath === prefix || subpath.startsWith(`${prefix}/`));
+  if (!collection || v2 !== !collection.startsWith('/rest/')) return send(404, { message: 'Not found' });
+  const rows = records.get(collection)!;
+  const id = subpath.slice(collection.length + 1);
+  const index = rows.findIndex(row => row._id === id);
+  if (method === 'GET') return v2 ? send(200, rows) : ok(rows);
+  if (method === 'POST') {
+    const created = stored(collection, { ...body, _id: `66000000000000000000000${nextId++}` });
+    rows.push(created);
+    return v2 ? send(201, created) : ok([created]);
+  }
+  if (index < 0) return send(404, { message: 'Not found' });
+  if (method === 'DELETE') {
+    rows.splice(index, 1);
+    return v2 ? send(204) : ok([]);
+  }
+  rows[index] = stored(collection, v2 ? { ...body } : { ...rows[index], ...body });
+  return v2 ? send(200) : updated(rows[index]!);
   }
 
-  async function preview(args: string[]): Promise<Row> {
-    return (await run(args)).preview as Row;
-  }
-
-  const execute = (args: string[], confirmation: unknown, requestId: string) =>
-    [...args, '--execute', '--confirm', String(confirmation), '--request-id', requestId];
-
-  async function apply(args: string[], requestId: string, expectedCode = 0): Promise<Row> {
-    return run(execute(args, (await preview(args)).confirmation, requestId), expectedCode);
-  }
-
-  return { users, devices, records, mutations, internalRequests, state, writeConfig, run, body, preview, execute, apply };
+  const controller = await start(t, route, { version: options.version, hidden: ['synthetic-device-secret'] });
+  return { users, devices, records, mutations, state, ...controller };
 }
 
 type Controller = Awaited<ReturnType<typeof createController>>;
-const outcome = (result: Row) => (result.write as Row).outcome;
-const errorCode = (result: Row) => (result.error as Row).code;
 
 function changeCommands(fx: Controller): string[][] {
   return [
@@ -239,7 +124,9 @@ test('every new change command is off without the opt-in and sends no request', 
   const fx = await createController(t);
   const commands = changeCommands(fx);
   const listed = (await fx.run(['commands'])).commands as Row[];
-  const writes = listed.filter(row => row.apiSurface === 'internal' && row.effect === 'write' && !String(row.command).startsWith('client reservation '));
+  // Later operations, from INT-039 on, have the same test in internal-system.test.ts.
+  const writes = listed.filter(row => row.apiSurface === 'internal' && row.effect === 'write' && !String(row.command).startsWith('client reservation ') &&
+    Number(String(row.id).slice(4)) < 39);
   assert.deepEqual(commands.map(args => args.slice(0, args.findIndex(arg => arg.startsWith('--'))).join(' ')).sort(),
     writes.map(row => row.command).sort());
 

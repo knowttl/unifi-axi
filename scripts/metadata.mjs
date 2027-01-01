@@ -12,7 +12,7 @@ await writeFile(new URL('../dist/capabilities.json', import.meta.url), `${JSON.s
   internalOperations: internalCatalogue.map(({ id, command, operationName, method, path, effect, status, versions }) =>
     ({ id, command, operationName, apiSurface: 'internal', unofficial: true, method, path, effect, status, versions })),
   localCommands,
-  unsupported: ['WAN changes', 'VPN changes', 'RADIUS changes', 'UniFi OS backup/restore', 'Firmware upgrades', 'Administrator accounts', 'SSH', 'Undocumented endpoints other than those of the opt-in internal commands'],
+  unsupported: ['UniFi OS backup/restore', 'Administrator creation or invitation', 'WireGuard client peers', 'SSH', 'Undocumented endpoints other than those of the opt-in internal commands'],
 }, null, 2)}\n`);
 await writeFile(new URL('../dist/SKILL.md', import.meta.url), [
   '---', 'name: unifi-axi', 'description: Discover documented UniFi Network Integration API commands and their implementation status.', '---',
@@ -32,7 +32,8 @@ await writeFile(new URL('../dist/SKILL.md', import.meta.url), [
   'Wi-Fi broadcast create/update/delete, hotspot voucher create/delete/delete-many and Network 11.1.61 hotspot guest unauthorize/unauthorize-many/password issue/revoke use the same write controls. Voucher and hotspot guest bulk deletion intersect the original predicate with exactly the previewed IDs. Generation retains all batch IDs. Optional --secret-output on generation, personal Wi-Fi password issuance or Wi-Fi writes additionally requires profile showSecrets: true or allowSecretExport: true and reserves a protected destination before mutation. Delivery failure preserves vendor acceptance. Repeat the exact owned request to recover secrets through reads without another generation.',
   'Use auth status, profile list and config path offline. Configure with profile configure --profile <name> --file <absolute-profile-json>.',
   'Secrets must be env/file references, never argv or inline profile values. TLS verification cannot be disabled.',
-  'Internal commands (DHCP reservations, client block and reconnect, client alias and note, switch ports and port profiles, static and traffic routes, port forwarding and NAT) use the unofficial controller API. It is off until the profile sets internalApi.enabled: true, which is a choice of surface rather than a permission limit. Internal writes then follow the same write setting, with optional internalApi.allowWrites and internalApi.operations restrictions.',
+  'Internal commands (DHCP reservations, client block and reconnect, client alias and note, switch ports and port profiles, static and traffic routes, port forwarding and NAT, access point groups, custom DHCP options, radios and device settings, firmware upgrades, WAN and VPN configuration, RADIUS profiles and users, threat management and country restrictions, backups, admin roles, alerts and syslog) use the unofficial controller API. It is off until the profile sets internalApi.enabled: true, which is a choice of surface rather than a permission limit. Internal writes then follow the same write setting, with optional internalApi.allowWrites and internalApi.operations restrictions.',
+  `These changes are hard to undo and run only when internalApi.operations names them: ${internalCatalogue.filter(entry => entry.named).map(entry => entry.operationName).join(', ')}.`,
   ...internalCatalogue.map(entry => `Internal command \`${entry.command}\` (${entry.id}): ${entry.effect}, ${entry.status}.`),
   'No router access or live write is authorized by this catalogue.', '',
   '| Command | Effect | Status |', '|---|---|---|',

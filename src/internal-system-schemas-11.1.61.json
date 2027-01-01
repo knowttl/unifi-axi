@@ -1,0 +1,919 @@
+{
+  "version": "11.1.61",
+  "apiSurface": "internal",
+  "unofficial": true,
+  "provenance": {
+    "handWritten": true,
+    "liveCapture": false,
+    "note": "Hand-authored from cited public sources. No real controller payload was captured, so every request and response shape here is unverified.",
+    "sources": [
+      "https://github.com/filipowm/go-unifi (generated APGroup, DHCPOption, Network, Device, RADIUSProfile, Account, SettingIps, SettingUsg, SettingRsyslogd, SettingSuperMgmt and SettingMgmt field definitions)",
+      "https://github.com/Art-of-WiFi/UniFi-API-client (src/Client.php: apgroups, cmd/backup, cmd/sitemgr get-admins, grant-admin and revoke-admin)",
+      "https://github.com/sirkirby/unifi-mcp (packages/unifi-core: vpn, system, device and gateway_settings managers, restore upload)",
+      "https://github.com/ubiquiti-community/py-unifi (unifi_client/models/setting_ips.py: ad blocking and DNS filtering fields)",
+      "https://github.com/sini/nix-config (infra/unifi/README.md: dhcpd_user_option_<definition id> network field)"
+    ]
+  },
+  "schemas": {
+    "apGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "device_macs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
+          }
+        }
+      },
+      "createRequired": [
+        "name"
+      ]
+    },
+    "dhcpOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,25}$"
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^(?!(?:15|42|43|44|51|66|67|252)$)([7-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-4])$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "boolean",
+            "hexarray",
+            "integer",
+            "ipaddress",
+            "macaddress",
+            "text"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 32,
+          "enum": [
+            8,
+            16,
+            32
+          ]
+        },
+        "signed": {
+          "type": "boolean"
+        }
+      },
+      "createRequired": [
+        "name",
+        "code",
+        "type"
+      ]
+    },
+    "dhcpOptionValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "value"
+      ]
+    },
+    "radio": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string",
+          "pattern": "^(auto|[0-9]{1,3}(\\.5)?)$"
+        },
+        "ht": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 320,
+          "enum": [
+            20,
+            40,
+            80,
+            160,
+            240,
+            320
+          ]
+        },
+        "tx_power_mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "medium",
+            "high",
+            "low",
+            "custom",
+            "disabled"
+          ]
+        },
+        "tx_power": {
+          "type": "string",
+          "pattern": "^(auto|[0-9]{1,2})$"
+        },
+        "min_rssi_enabled": {
+          "type": "boolean"
+        },
+        "min_rssi": {
+          "type": "integer",
+          "minimum": -90,
+          "maximum": -67
+        }
+      }
+    },
+    "deviceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "led_override": {
+          "type": "string",
+          "enum": [
+            "default",
+            "on",
+            "off"
+          ]
+        },
+        "led_override_color": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{3}){1,2}$"
+        },
+        "led_override_color_brightness": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "bandsteering_mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "equal",
+            "prefer_5g"
+          ]
+        }
+      }
+    },
+    "wanConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "wan_type": {
+          "type": "string",
+          "enum": [
+            "disabled",
+            "dhcp",
+            "static",
+            "pppoe"
+          ]
+        },
+        "wan_load_balance_type": {
+          "type": "string",
+          "enum": [
+            "failover-only",
+            "weighted"
+          ]
+        },
+        "wan_load_balance_weight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99
+        },
+        "wan_failover_priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9
+        },
+        "wan_ip": {
+          "type": "string",
+          "format": "ipv4"
+        },
+        "wan_netmask": {
+          "type": "string",
+          "format": "ipv4"
+        },
+        "wan_gateway": {
+          "type": "string",
+          "format": "ipv4"
+        },
+        "wan_username": {
+          "type": "string",
+          "pattern": "^[^\"' ]*$",
+          "maxLength": 256
+        },
+        "x_wan_password": {
+          "type": "string",
+          "pattern": "^[^\"' ]*$",
+          "maxLength": 256
+        },
+        "wan_dns_preference": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "manual"
+          ]
+        },
+        "wan_dns1": {
+          "type": "string",
+          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "wan_dns2": {
+          "type": "string",
+          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "wan_vlan_enabled": {
+          "type": "boolean"
+        },
+        "wan_vlan": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4094
+        },
+        "wan_smartq_enabled": {
+          "type": "boolean"
+        },
+        "wan_smartq_up_rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "wan_smartq_down_rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        }
+      }
+    },
+    "vpnConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "purpose": {
+          "type": "string",
+          "enum": [
+            "remote-user-vpn",
+            "site-vpn",
+            "vpn-client"
+          ]
+        },
+        "vpn_type": {
+          "type": "string",
+          "enum": [
+            "wireguard-server",
+            "openvpn-server",
+            "l2tp-server",
+            "wireguard-client",
+            "openvpn-client",
+            "ipsec-vpn",
+            "openvpn-vpn"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "ip_subnet": {
+          "type": "string",
+          "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}/\\d{1,2}$"
+        },
+        "local_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "radiusprofile_id": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{24}$"
+        },
+        "require_mschapv2": {
+          "type": "boolean"
+        },
+        "dhcpd_start": {
+          "type": "string",
+          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "dhcpd_stop": {
+          "type": "string",
+          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "dhcpd_dns_enabled": {
+          "type": "boolean"
+        },
+        "dhcpd_dns_1": {
+          "type": "string",
+          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "dhcpd_dns_2": {
+          "type": "string",
+          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "vpn_client_default_route": {
+          "type": "boolean"
+        },
+        "vpn_client_pull_dns": {
+          "type": "boolean"
+        },
+        "remote_vpn_subnets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}/\\d{1,2}$"
+          }
+        },
+        "wireguard_interface": {
+          "type": "string",
+          "pattern": "^wan[2-9]?$"
+        },
+        "wireguard_local_wan_ip": {
+          "type": "string",
+          "pattern": "^any$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "wireguard_public_key": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "x_wireguard_private_key": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "wireguard_client_mode": {
+          "type": "string",
+          "enum": [
+            "file",
+            "manual"
+          ]
+        },
+        "wireguard_client_configuration_file": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "wireguard_client_configuration_filename": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "wireguard_client_peer_ip": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "wireguard_client_peer_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "wireguard_client_peer_public_key": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "wireguard_client_preshared_key": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "wireguard_client_preshared_key_enabled": {
+          "type": "boolean"
+        },
+        "openvpn_mode": {
+          "type": "string",
+          "enum": [
+            "site-to-site",
+            "client",
+            "server"
+          ]
+        },
+        "openvpn_interface": {
+          "type": "string",
+          "pattern": "^wan[2-9]?$"
+        },
+        "openvpn_local_wan_ip": {
+          "type": "string",
+          "pattern": "^any$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "openvpn_local_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "openvpn_local_address": {
+          "type": "string",
+          "format": "ipv4"
+        },
+        "openvpn_remote_address": {
+          "type": "string",
+          "format": "ipv4"
+        },
+        "openvpn_remote_host": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "openvpn_remote_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "openvpn_encryption_cipher": {
+          "type": "string",
+          "enum": [
+            "AES_256_GCM",
+            "AES_256_CBC",
+            "BF_CBC"
+          ]
+        },
+        "openvpn_username": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "x_openvpn_password": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "x_openvpn_shared_secret_key": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "openvpn_configuration": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "openvpn_configuration_filename": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "ipsec_interface": {
+          "type": "string",
+          "pattern": "^wan[2-9]?$"
+        },
+        "ipsec_local_ip": {
+          "type": "string",
+          "pattern": "^any$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "ipsec_peer_ip": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "x_ipsec_pre_shared_key": {
+          "type": "string",
+          "pattern": "^[^\"' ]+$",
+          "maxLength": 256
+        },
+        "ipsec_key_exchange": {
+          "type": "string",
+          "enum": [
+            "ikev1",
+            "ikev2"
+          ]
+        },
+        "ipsec_profile": {
+          "type": "string",
+          "enum": [
+            "customized",
+            "azure_dynamic",
+            "azure_static"
+          ]
+        },
+        "ipsec_encryption": {
+          "type": "string",
+          "enum": [
+            "aes128",
+            "aes192",
+            "aes256",
+            "3des"
+          ]
+        },
+        "ipsec_hash": {
+          "type": "string",
+          "enum": [
+            "sha1",
+            "md5",
+            "sha256",
+            "sha384",
+            "sha512"
+          ]
+        },
+        "ipsec_dh_group": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 26,
+          "enum": [
+            2,
+            5,
+            14,
+            15,
+            16,
+            19,
+            20,
+            21,
+            25,
+            26
+          ]
+        },
+        "ipsec_pfs": {
+          "type": "boolean"
+        },
+        "l2tp_interface": {
+          "type": "string",
+          "pattern": "^wan[2-9]?$"
+        },
+        "l2tp_local_wan_ip": {
+          "type": "string",
+          "pattern": "^any$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "l2tp_allow_weak_ciphers": {
+          "type": "boolean"
+        }
+      },
+      "createRequired": [
+        "name",
+        "purpose",
+        "vpn_type"
+      ]
+    },
+    "radiusConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "auth_servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ip": {
+                "type": "string",
+                "format": "ipv4"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "x_secret": {
+                "type": "string",
+                "pattern": "\\S",
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "ip",
+              "x_secret"
+            ]
+          }
+        },
+        "acct_servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ip": {
+                "type": "string",
+                "format": "ipv4"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "x_secret": {
+                "type": "string",
+                "pattern": "\\S",
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "ip",
+              "x_secret"
+            ]
+          }
+        },
+        "use_usg_auth_server": {
+          "type": "boolean"
+        },
+        "use_usg_acct_server": {
+          "type": "boolean"
+        },
+        "accounting_enabled": {
+          "type": "boolean"
+        },
+        "interim_update_enabled": {
+          "type": "boolean"
+        },
+        "interim_update_interval": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        },
+        "vlan_enabled": {
+          "type": "boolean"
+        },
+        "vlan_wlan_mode": {
+          "type": "string",
+          "enum": [
+            "disabled",
+            "optional",
+            "required"
+          ]
+        }
+      },
+      "createRequired": [
+        "name"
+      ]
+    },
+    "radiusUser": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[^\"' ]+$",
+          "maxLength": 128
+        },
+        "x_password": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 128
+        },
+        "tunnel_type": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 13
+        },
+        "tunnel_medium_type": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 15
+        },
+        "vlan": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4009
+        },
+        "networkconf_id": {
+          "type": "string",
+          "pattern": "^([a-fA-F0-9]{24})?$"
+        }
+      },
+      "createRequired": [
+        "name",
+        "x_password"
+      ]
+    },
+    "threatSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ips_mode": {
+          "type": "string",
+          "enum": [
+            "ids",
+            "ips",
+            "ipsInline",
+            "disabled"
+          ]
+        },
+        "enabled_categories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,64}$"
+          }
+        },
+        "enabled_networks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "restrict_torrents": {
+          "type": "boolean"
+        },
+        "restrict_tor": {
+          "type": "boolean"
+        },
+        "honeypot_enabled": {
+          "type": "boolean"
+        },
+        "honeypot": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ip_address": {
+                "type": "string",
+                "format": "ipv4"
+              },
+              "network_id": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{24}$"
+              },
+              "version": {
+                "type": "string",
+                "enum": [
+                  "v4",
+                  "v6"
+                ]
+              }
+            },
+            "required": [
+              "ip_address",
+              "network_id"
+            ]
+          }
+        },
+        "ad_blocking_enabled": {
+          "type": "boolean"
+        },
+        "ad_blocking_configurations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "network_id": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{24}$"
+              }
+            },
+            "required": [
+              "network_id"
+            ]
+          }
+        },
+        "dns_filtering": {
+          "type": "boolean"
+        }
+      }
+    },
+    "countryBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "geo_ip_filtering_enabled": {
+          "type": "boolean"
+        },
+        "geo_ip_filtering_block": {
+          "type": "string",
+          "enum": [
+            "block",
+            "allow"
+          ]
+        },
+        "geo_ip_filtering_countries": {
+          "type": "string",
+          "pattern": "^([A-Z]{2}(,[A-Z]{2}){0,149})?$"
+        },
+        "geo_ip_filtering_traffic_direction": {
+          "type": "string",
+          "enum": [
+            "both",
+            "ingress",
+            "egress"
+          ]
+        }
+      }
+    },
+    "backupSchedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "autobackup_enabled": {
+          "type": "boolean"
+        },
+        "autobackup_cron_expr": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 64
+        },
+        "autobackup_days": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 3650
+        },
+        "autobackup_max_files": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "autobackup_timezone": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "backup_to_cloud_enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "syslog": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "ip": {
+          "type": "string",
+          "pattern": "^$|^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "contents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "device",
+              "client",
+              "firewall_default_policy",
+              "triggers",
+              "updates",
+              "admin_activity",
+              "critical",
+              "security_detections",
+              "vpn"
+            ]
+          }
+        },
+        "log_all_contents": {
+          "type": "boolean"
+        },
+        "debug": {
+          "type": "boolean"
+        },
+        "netconsole_enabled": {
+          "type": "boolean"
+        },
+        "netconsole_host": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "netconsole_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    "alerts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "alert_enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "adminRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "admin",
+            "readonly"
+          ]
+        }
+      },
+      "required": [
+        "role"
+      ]
+    }
+  }
+}

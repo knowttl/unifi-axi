@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import type { InternalOperation } from './internal-catalogue.js';
 import {
-  cleanControllerText, fetchUserById, fetchUsers, getSchemaBundle, internalContext, metaMsgDetail, normalizeMac, normalizeUserId,
+  cleanControllerText, fetchUserById, fetchUsers, getSchemaBundle, hideSecrets, internalContext, metaMsgDetail, normalizeMac, normalizeUserId,
   readBodyFile, requireInternalWritePolicy, resolveInternalSite, validateAgainstSchema, validateRestUserResponse,
   type ChangeKind, type InternalChange, type InternalContext, type InternalSchemaBundle, type InternalUserRecord, type ResolvedSite,
 } from './internal-context.js';
@@ -481,7 +481,7 @@ function internalReceipt(record: Intent, requestId: string) {
 }
 
 async function verifyInternalRecord(ctx: InternalContext, record: Intent): Promise<Intent['outcome']> {
-  if ((record.outcome !== 'accepted' && record.outcome !== 'verified') || !record.target) return record.outcome;
+  if (record.outcome !== 'accepted' && record.outcome !== 'verified') return record.outcome;
   const site = await resolveInternalSite(ctx, record.site);
   return await changeKind(record.operation).verify(ctx, site.internalReference, record) ? 'verified' : record.outcome;
 }
@@ -534,8 +534,8 @@ export async function writeInternalOperation(
         site: candidate.site.id,
         siteReference: candidate.site.internalReference,
         targets: candidate.target === null ? [] : [candidate.target],
-        body: candidate.body ?? null,
-        currentState: candidate.state,
+        body: hideSecrets(candidate.body ?? null),
+        currentState: hideSecrets(candidate.state),
         ...(candidate.noop ? { noChange: true } : {}),
         confirmation,
         identity: ctx.identity,
@@ -561,6 +561,7 @@ export async function writeInternalOperation(
     ...(candidate.switchPort ? { switchPort: candidate.switchPort } : {}),
   });
 
+  let reply: Record<string, unknown> = {};
   try {
     if (candidate.noop) {
       record.outcome = 'no-op';
@@ -586,7 +587,9 @@ export async function writeInternalOperation(
       candidate.subpath,
       {
         method: candidate.method,
-        body: candidate.body === undefined ? undefined : JSON.stringify(candidate.body),
+        body: candidate.upload?.data ?? (candidate.body === undefined ? undefined : JSON.stringify(candidate.body)),
+        // A backup upload and the restore it starts take longer than a settings write.
+        ...(candidate.upload ? { contentType: candidate.upload.contentType, timeoutMs: 120_000 } : {}),
         // The v2 surface answers 201 or 204 and may send no body.
         status: candidate.surface === 'v2' ? [200, 201, 204] : 200,
         allowEmpty: candidate.surface === 'v2',
@@ -597,6 +600,7 @@ export async function writeInternalOperation(
     );
 
     record.target = kind.acknowledge(ctx, operation, response, record);
+    reply = kind.result?.(operation, response) ?? {};
     record.outcome = 'accepted';
     await journal!.save(record);
     record.outcome = await verifyInternalRecord(ctx, record);
@@ -610,12 +614,13 @@ export async function writeInternalOperation(
     }
     return {
       ...internalReceipt(record, values['request-id']!),
+      ...reply,
       ...(record.outcome === 'unknown' && error instanceof UpstreamError ? { upstream: error.upstream } : {}),
       ...(record.outcome === 'accepted' ? { verification: 'pending' } : {}),
     };
   }
 
-  return internalReceipt(record, values['request-id']!);
+  return { ...internalReceipt(record, values['request-id']!), ...reply };
 }
 
 export async function inspectInternalWrite(
